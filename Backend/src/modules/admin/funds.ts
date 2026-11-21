@@ -5,7 +5,7 @@ import { createModule, PageQuery } from '../../lib/openapi';
 import { ROLES } from '../../lib/auth';
 import { badRequest } from '../../lib/http';
 import { getSettings } from '../../lib/settings';
-import { approveFund, describeFunds, fundProofPath, rejectFund, renderFundReceipt, verifyFund } from '../../services/fund';
+import { approveFund, describeFunds, fundProofPath, fundUpload, raiseFundForMember, rejectFund, renderFundReceipt, verifyFund } from '../../services/fund';
 
 /* ======================= ADMIN · FUND REQUESTS (two approvals) ======================= */
 export const fundRequests = createModule('/admin/fund-requests', 'Admin · Fund requests');
@@ -70,6 +70,34 @@ fundRequests.get('/', {
         makerChecker: values.makerChecker, role: user.role, me: user.id,
       },
     });
+  },
+});
+
+fundRequests.post('/', {
+  summary: 'Admin raises a fund request FOR a distributor (cash at office, unreported bank credit). Finance-raised = step 1 done.',
+  access: ROLES.FINANCE,
+  use: [fundUpload.single('file')],
+  multipart: {
+    memberCode: z.string().openapi({ description: 'Distributor ID, e.g. NW100849' }),
+    amount: z.string(), method: z.enum(['UPI', 'NEFT', 'IMPS', 'RTGS', 'CASH_DEPOSIT']), utr: z.string(), paidOn: z.string(),
+    note: z.string().optional(), approveNow: z.string().optional().openapi({ description: '"true" = Super Admin approves at once (only when maker-checker is off)' }),
+    file: z.string().optional().openapi({ type: 'string', format: 'binary', description: 'Optional proof (JPG / PNG / PDF, max 5 MB)' }),
+  },
+  handler: async ({ user, req }) => {
+    const parsed = z.object({
+      memberCode: z.string().trim().min(3, 'Enter the distributor ID'),
+      amount: z.coerce.number({ invalid_type_error: 'Enter the amount' }),
+      method: z.enum(['UPI', 'NEFT', 'IMPS', 'RTGS', 'CASH_DEPOSIT']),
+      utr: z.string().trim().min(1, 'Enter the UTR / receipt number'),
+      paidOn: z.coerce.date({ invalid_type_error: 'Enter the payment date' }),
+      note: z.string().trim().max(300).optional(),
+      approveNow: z.enum(['true', 'false']).optional().transform((v) => v === 'true'),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      if (req.file) await import('fs').then((fs) => fs.promises.unlink(req.file!.path).catch(() => undefined));
+      throw badRequest(parsed.error.issues[0]?.message ?? 'Check the form');
+    }
+    return raiseFundForMember(parsed.data.memberCode, parsed.data, req.file, user, req);
   },
 });
 

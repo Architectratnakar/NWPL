@@ -8,6 +8,7 @@ import { badRequest, forbidden } from '../../lib/http';
 import {
   ADJ_ACTION, MAX_ADJUSTMENT, approveAdjustment, describe, rejectAdjustment, renderAdjustmentNote, requestAdjustment,
 } from '../../services/walletAdjust';
+import { moveAdjustmentsToBilling } from '../../services/billingMove';
 
 /* ======================= WALLET ADJUSTMENTS (manual credit / debit, maker-checker) ======================= */
 export const walletAdjust = createModule('/admin', 'Admin · Wallet adjustments');
@@ -146,5 +147,15 @@ walletAdjust.get('/wallet-adjustments/:id/note', {
   raw: true,
   handler: async ({ params, res }) => {
     res.type('html').send(await renderAdjustmentNote(params.id));
+  },
+});
+
+walletAdjust.post('/wallet-adjustments/move-to-billing', {
+  summary: 'Super Admin: move earlier admin credits from Income wallets to Billing wallets (dryRun = only show the list)',
+  access: ROLES.SUPER,
+  body: z.object({ dryRun: z.boolean().default(true), memberCode: z.string().trim().optional() }),
+  handler: async ({ body, user }) => {
+    const r = await moveAdjustmentsToBilling({ dryRun: body.dryRun, memberCode: body.memberCode || undefined, actor: user.id });
+    return { dryRun: body.dryRun, count: r.count, total: r.total.toFixed(2), rows: r.rows.filter((x) => x.status !== 'nothing to move') };
   },
 });

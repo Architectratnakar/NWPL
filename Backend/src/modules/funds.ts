@@ -29,7 +29,7 @@ m.get('/', {
       billingBalance: wallet?.billingBalance ?? 0,
       companyAccount: values.fund.companyAccount,
       rules: { min: FUND_MIN, max: FUND_MAX, maxOpen: FUND_MAX_OPEN, openNow: open, maxAgeDays: FUND_MAX_AGE_DAYS, text: FUND_RULE },
-      items: (await describeFunds(items)).map(({ financeByName, approvedByName, rejectedByName, financeBy, ...r }) => r), // members don't see staff logins
+      items: (await describeFunds(items)).map(({ financeByName, approvedByName, rejectedByName, financeBy, raisedByName, ...r }) => r), // members don't see staff logins
       total, page: query.page, pageSize: query.pageSize,
     };
   },

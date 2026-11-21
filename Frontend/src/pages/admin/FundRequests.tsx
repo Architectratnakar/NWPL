@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BadgeCheck, CheckCheck, Download, FileText, Image as ImageIcon, Landmark, Search, XCircle } from 'lucide-react';
+import { BadgeCheck, CheckCheck, Download, FileText, Image as ImageIcon, Landmark, PlusCircle, Search, XCircle } from 'lucide-react';
+import { RaiseFundModal } from '@/components/RaiseFund';
 import { get, openAuthed, post } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, Modal, PageHeader, Pagination, StatCard, Tabs, Textarea } from '@/components/ui';
@@ -23,6 +24,7 @@ export default function FundRequests() {
   const { data, isLoading } = useQuery({ queryKey: ['fund-requests', params], queryFn: () => get('/admin/fund-requests', params), enabled: !(from && to && to < from) });
   const [act, setAct] = useState<{ kind: 'verify' | 'approve' | 'reject'; r: any } | null>(null);
   const [reason, setReason] = useState('');
+  const [raise, setRaise] = useState(false);
   const { busy, run } = useAction();
 
   const mc = data?.makerChecker ?? true;
@@ -50,7 +52,20 @@ export default function FundRequests() {
   return (
     <div>
       <PageHeader icon={<Landmark className="h-5 w-5" />} title="Fund requests" subtitle="Members add money to their Billing wallet: Finance verifies the bank credit, then the Super Admin approves"
-        actions={<Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={csv}>Download CSV</Button>} />
+        actions={<>
+          <Button icon={<PlusCircle className="h-4 w-4" />} onClick={() => setRaise(true)}>New fund request</Button>
+          <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={csv}>Download CSV</Button>
+        </>} />
+      <details className="mb-5 rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
+        <summary className="cursor-pointer font-semibold">How fund requests work</summary>
+        <ol className="mt-3 list-decimal space-y-1.5 pl-5">
+          <li><b>Raised by the distributor</b> (Add Fund page): they pay the company account shown there, then send the amount, UTR, date and a screenshot. It appears under <b>Waiting for Finance</b>.</li>
+          <li><b>Raised by an admin</b> (“New fund request”, or <b>Add fund</b> on a distributor’s page): for cash paid at the office or a bank credit the distributor didn’t report. Raised by a <b>Finance admin</b> → counts as step 1 and goes straight to <b>Waiting for Super Admin</b>. Raised by the <b>Super Admin</b> → Finance verifies first.</li>
+          <li><b>Step 1 · Finance</b> checks the money really reached the company bank account → <b>Verify</b> (or Reject with a reason).</li>
+          <li><b>Step 2 · Super Admin</b> → <b>Approve</b>: the money goes to the distributor’s <b>Billing wallet</b> and a numbered Fund Receipt is issued (or Reject with a reason).</li>
+          <li>The same person can’t do both steps while maker-checker is on. With it off, the Super Admin can <b>Verify & approve</b> in one click. Billing wallet money only pays orders and can never be withdrawn.</li>
+        </ol>
+      </details>
       <div className="mb-5 grid gap-4 sm:grid-cols-3">
         <StatCard label="Waiting for Finance" value={data?.counts.SUBMITTED ?? 0} sub={inr(data?.amounts.SUBMITTED, 2)} tone="gold" />
         <StatCard label="Waiting for Super Admin" value={data?.counts.FINANCE_VERIFIED ?? 0} sub={inr(data?.amounts.FINANCE_VERIFIED, 2)} tone="plum" />
@@ -75,7 +90,7 @@ export default function FundRequests() {
       </div>
       <Card noPad>
         <DataTable loading={isLoading} rows={data?.items} empty="No fund requests here" columns={[
-          { key: 'createdAt', header: 'Requested', render: (r: any) => <div><p>{dateTime(r.createdAt)}</p><p className="text-xs text-slate-500">Paid on {date(r.paidOn)}</p></div> },
+          { key: 'createdAt', header: 'Requested', render: (r: any) => <div><p>{dateTime(r.createdAt)}</p><p className="text-xs text-slate-500">Paid on {date(r.paidOn)}</p><p className={`text-[11px] ${r.raisedByAdmin ? 'font-semibold text-brand-700' : 'text-slate-400'}`}>{r.raisedByAdmin ? `Raised by ${r.raisedByName}` : 'Raised by distributor'}</p></div> },
           { key: 'member', header: 'Distributor', render: (r: any) => <div><p className="font-semibold">{r.member.name}</p><p className="text-xs text-brand-700">{r.member.code}{r.member.mobile ? ` · ${r.member.mobile}` : ''}</p><p className="text-[11px] text-slate-500">Billing wallet {inr(r.member.billingBalance, 2)}</p></div> },
           { key: 'amount', header: 'Amount', align: 'right', render: (r: any) => <b>{inr(r.amount, 2)}</b> },
           { key: 'utr', header: 'Payment', render: (r: any) => <div><p className="font-mono text-xs">{r.utr}</p><p className="text-xs text-slate-500">{r.method.replace('_', ' ')}</p>{r.note && <p className="mt-0.5 max-w-[200px] text-xs italic text-slate-500">“{r.note}”</p>}</div> },
@@ -89,7 +104,7 @@ export default function FundRequests() {
           ) },
           { key: 'a', header: '', align: 'right', render: (r: any) => (
             <div className="flex flex-wrap justify-end gap-1">
-              <Button size="sm" variant="ghost" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/admin/fund-requests/${r.id}/proof`)}>Proof</Button>
+              {r.hasProof ? <Button size="sm" variant="ghost" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/admin/fund-requests/${r.id}/proof`)}>Proof</Button> : <span className="self-center text-xs text-slate-400">No proof</span>}
               {r.status === 'APPROVED' && <Button size="sm" variant="ghost" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/admin/fund-requests/${r.id}/receipt`)}>{r.receiptNo}</Button>}
               {canVerify(r) && <Button size="sm" variant="secondary" icon={<BadgeCheck className="h-4 w-4" />} onClick={() => setAct({ kind: 'verify', r })}>Verify</Button>}
               {canApprove(r) && <Button size="sm" icon={<CheckCheck className="h-4 w-4" />} onClick={() => setAct({ kind: 'approve', r })}>{r.status === 'SUBMITTED' ? 'Verify & approve' : 'Approve'}</Button>}
@@ -101,6 +116,7 @@ export default function FundRequests() {
         {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
       </Card>
 
+      <RaiseFundModal open={raise} onClose={() => setRaise(false)} />
       <Modal open={!!act} onClose={() => setAct(null)} size="sm"
         title={act?.kind === 'verify' ? 'Step 1 · Verify payment' : act?.kind === 'approve' ? 'Step 2 · Approve and add to Billing wallet' : 'Reject fund request'}
         footer={<><Button variant="ghost" onClick={() => setAct(null)}>Cancel</Button>
@@ -110,7 +126,7 @@ export default function FundRequests() {
         {act && (
           <div className="space-y-3 text-sm">
             <p><b>{act.r.member.name}</b> ({act.r.member.code}) · <b>{inr(act.r.amount, 2)}</b> by {act.r.method.replace('_', ' ')} · UTR <span className="font-mono">{act.r.utr}</span> · paid on {date(act.r.paidOn)}</p>
-            <Button size="sm" variant="outline" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/admin/fund-requests/${act.r.id}/proof`)}>Open payment proof</Button>
+            {act.r.hasProof ? <Button size="sm" variant="outline" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/admin/fund-requests/${act.r.id}/proof`)}>Open payment proof</Button> : <p className="text-xs text-amber-700">No proof uploaded (raised by {act.r.raisedByName}).</p>}
             {act.kind === 'verify' && <p className="text-slate-600">Confirm that exactly this amount with this UTR reached the company bank account. The money is added only after the Super Admin's final approval.</p>}
             {act.kind === 'approve' && <p className="text-slate-600">The money goes into the <b>Billing wallet</b> (orders only, cannot be withdrawn) and a numbered Fund Receipt opens. This can't be undone.</p>}
             {act.kind === 'reject' && <Field label="Reason *" hint="At least 5 characters — the member sees this"><Textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></Field>}

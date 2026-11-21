@@ -57,6 +57,11 @@ const schema = z.object({
     .default('true')
     .transform((v) => v === 'true'),
 
+  // ---- Billing wallet: move earlier admin credits out of the Income wallet when the server starts ----
+  AUTO_MOVE_ADJUSTMENTS: z
+    .string()
+    .default('true')
+    .transform((v) => v.trim().toLowerCase() !== 'false'),
   // ---- Super Admin login OTP ----
   // OFF by default: the Super Admin signs in with ID + password only.
   // Set SUPER_ADMIN_OTP=true to require the SMS OTP again (the OTP code and OtpCode table are kept).

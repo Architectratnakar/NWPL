@@ -63,13 +63,13 @@ export default function AddFund() {
 
       <Card noPad title="My fund requests" subtitle={data ? `Step 1: Finance checks the money arrived · Step 2: final approval · ${data.rules.openNow} of ${data.rules.maxOpen} open` : undefined}>
         <DataTable loading={isLoading} rows={data?.items} empty="No fund requests yet" columns={[
-          { key: 'createdAt', header: 'Requested', render: (r: any) => <div><p>{dateTime(r.createdAt)}</p><p className="text-xs text-slate-500">Paid on {date(r.paidOn)}</p></div> },
+          { key: 'createdAt', header: 'Requested', render: (r: any) => <div><p>{dateTime(r.createdAt)}</p><p className="text-xs text-slate-500">Paid on {date(r.paidOn)}</p>{r.raisedByAdmin && <p className="text-[11px] font-semibold text-brand-700">Added by the office</p>}</div> },
           { key: 'amount', header: 'Amount', align: 'right', render: (r: any) => <b>{inr(r.amount, 2)}</b> },
           { key: 'utr', header: 'Payment', render: (r: any) => <div><p className="font-mono text-xs">{r.utr}</p><p className="text-xs text-slate-500">{METHODS.find((x) => x.value === r.method)?.label}</p></div> },
           { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status === 'FINANCE_VERIFIED' ? 'IN_PROGRESS' : r.status === 'SUBMITTED' ? 'PENDING' : r.status}>{STEP[r.status]}</Badge>{r.rejectReason && <p className="mt-1 text-xs text-red-600">{r.rejectReason}</p>}</div> },
           { key: 'a', header: '', align: 'right', render: (r: any) => (
             <div className="flex justify-end gap-1">
-              <Button size="sm" variant="ghost" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/finance/funds/${r.id}/proof`)}>Proof</Button>
+              {r.hasProof && <Button size="sm" variant="ghost" icon={<ImageIcon className="h-4 w-4" />} onClick={() => openAuthed(`/finance/funds/${r.id}/proof`)}>Proof</Button>}
               {r.status === 'APPROVED' && <Button size="sm" variant="secondary" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/finance/funds/${r.id}/receipt`)}>{r.receiptNo}</Button>}
               {r.status === 'SUBMITTED' && <Button size="sm" variant="ghost" icon={<XCircle className="h-4 w-4" />} onClick={() => setCancel(r)}>Cancel</Button>}
             </div>

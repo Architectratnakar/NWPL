@@ -31,6 +31,7 @@ export const FUND_MAX_OPEN = 3;
 export const FUND_MAX_AGE_DAYS = 30;
 export const FUND_RULE = 'Billing wallet money can only be used to buy Navarth Wellness products and cannot be withdrawn or transferred.';
 const OPEN = ['SUBMITTED', 'FINANCE_VERIFIED'] as const;
+type Staff = { id: string; role: string };
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 
@@ -50,6 +51,74 @@ const istToday = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 export const normUtr = (s: string) => s.replace(/\s+/g, '').toUpperCase();
 
+/** Rules shared by member and admin requests: amount, UTR, payment date. Returns cleaned values. */
+async function checkFundInput(input: { amount: number; utr: string; paidOn: Date }) {
+  const amount = D(input.amount);
+  if (!amount.mul(100).isInteger()) throw badRequest('Amount can have at most 2 decimals (paise)');
+  if (amount.lt(FUND_MIN) || amount.gt(FUND_MAX)) throw badRequest(`Amount must be between ₹${FUND_MIN} and ₹${FUND_MAX.toLocaleString('en-IN')}`);
+  const utr = normUtr(input.utr);
+  if (!/^[A-Z0-9]{6,30}$/.test(utr)) throw badRequest('UTR / reference must be 6–30 letters or digits');
+  const paid = ymd(input.paidOn);
+  const today = istToday();
+  const oldest = ymd(new Date(new Date(today).getTime() - FUND_MAX_AGE_DAYS * 86_400_000));
+  if (paid > today) throw badRequest('The payment date cannot be in the future');
+  if (paid < oldest) throw badRequest(`Payments older than ${FUND_MAX_AGE_DAYS} days can't be added here.`);
+  if (await prisma.fundRequest.findUnique({ where: { utr } })) throw badRequest(`UTR ${utr} has already been used for a fund request`);
+  return { amount: amount.toDecimalPlaces(2), utr, paid };
+}
+
+/**
+ * Admin raises a request FOR a distributor (e.g. cash paid at the office, or a bank credit the member didn't report).
+ *  - raised by a Finance admin  → counts as step 1 (they confirm the money arrived) → waits for the Super Admin
+ *  - raised by the Super Admin  → waits for Finance to verify (step 1), then the Super Admin approves (step 2);
+ *    with maker-checker OFF the Super Admin may approve at once (approveNow)
+ * Proof is optional for admins (a cash receipt photo is recommended).
+ */
+export async function raiseFundForMember(
+  memberCode: string,
+  input: { amount: number; method: FundMethod; utr: string; paidOn: Date; note?: string; approveNow?: boolean },
+  file: Express.Multer.File | undefined,
+  user: Staff,
+  req: Request,
+) {
+  const removeFile = () => file && fs.promises.unlink(file.path).catch(() => undefined);
+  try {
+    if (!['ADMIN_FINANCE', 'ADMIN_SUPER'].includes(user.role)) throw forbidden('Only a Finance admin or the Super Admin can raise a fund request');
+    const member = await prisma.member.findUnique({ where: { distributorCode: memberCode.trim().toUpperCase() } });
+    if (!member) throw badRequest(`Distributor ${memberCode.toUpperCase()} not found`);
+    if (member.status === 'BLOCKED' || member.status === 'TERMINATED') throw badRequest(`${member.distributorCode} is ${member.status.toLowerCase()}. Adding funds is not allowed.`);
+    const { values } = await getSettings();
+    if (input.approveNow && (user.role !== 'ADMIN_SUPER' || values.makerChecker)) {
+      throw forbidden(values.makerChecker ? 'Maker-checker is on: a second admin must approve. Untick "approve now".' : 'Only the Super Admin can approve at once');
+    }
+    const { amount, utr, paid } = await checkFundInput(input);
+    const byFinance = user.role === 'ADMIN_FINANCE';
+    const now = new Date();
+    const r = await prisma.$transaction(async (tx) => {
+      await tx.wallet.upsert({ where: { memberId: member.id }, create: { memberId: member.id }, update: {} });
+      const created = await tx.fundRequest.create({
+        data: {
+          memberId: member.id, amount, method: input.method, utr, paidOn: new Date(`${paid}T00:00:00Z`),
+          proofFileKey: file ? `fund/${file.filename}` : '', note: input.note?.trim() || null,
+          ...(byFinance ? { status: 'FINANCE_VERIFIED' as const, financeBy: user.id, financeAt: now } : {}),
+        },
+      });
+      await audit(req, 'FUND.ADMIN_RAISE', 'FundRequest', created.id, undefined,
+        { member: member.distributorCode, amount: amount.toFixed(2), method: input.method, utr, paidOn: paid, raisedBy: user.id, raisedByRole: user.role, countsAsStep1: byFinance }, tx);
+      return created;
+    });
+    if (input.approveNow) {
+      const a = await approveFund(r.id, user, req);
+      return { id: r.id, status: 'APPROVED', receiptNo: a.receiptNo };
+    }
+    return { id: r.id, status: r.status };
+  } catch (e) {
+    await removeFile();
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw badRequest(`UTR ${normUtr(input.utr)} has already been used for a fund request`);
+    throw e;
+  }
+}
+
 /** Member: raise a request. */
 export async function submitFund(
   memberId: string,
@@ -63,25 +132,15 @@ export async function submitFund(
     const member = await prisma.member.findUnique({ where: { id: memberId } });
     if (!member) throw notFound('Distributor');
     if (member.status === 'BLOCKED' || member.status === 'TERMINATED') throw badRequest(`Your ID is ${member.status.toLowerCase()}. Adding funds is not allowed.`);
-    const amount = D(input.amount);
-    if (!amount.mul(100).isInteger()) throw badRequest('Amount can have at most 2 decimals (paise)');
-    if (amount.lt(FUND_MIN) || amount.gt(FUND_MAX)) throw badRequest(`Amount must be between ₹${FUND_MIN} and ₹${FUND_MAX.toLocaleString('en-IN')}`);
-    const utr = normUtr(input.utr);
-    if (!/^[A-Z0-9]{6,30}$/.test(utr)) throw badRequest('UTR / reference must be 6–30 letters or digits');
-    const paid = ymd(input.paidOn);
-    const today = istToday();
-    const oldest = ymd(new Date(new Date(today).getTime() - FUND_MAX_AGE_DAYS * 86_400_000));
-    if (paid > today) throw badRequest('The payment date cannot be in the future');
-    if (paid < oldest) throw badRequest(`Payments older than ${FUND_MAX_AGE_DAYS} days can't be added here. Please contact support.`);
     const open = await prisma.fundRequest.count({ where: { memberId, status: { in: [...OPEN] } } });
     if (open >= FUND_MAX_OPEN) throw badRequest(`You already have ${open} requests waiting. Wait for them to be checked before adding more.`);
-    if (await prisma.fundRequest.findUnique({ where: { utr } })) throw badRequest(`UTR ${utr} has already been used for a fund request`);
+    const { amount, utr, paid } = await checkFundInput(input);
 
     return await prisma.$transaction(async (tx) => {
       const r = await tx.fundRequest.create({
-        data: { memberId, amount: amount.toDecimalPlaces(2), method: input.method, utr, paidOn: new Date(`${paid}T00:00:00Z`), proofFileKey: `fund/${file.filename}`, note: input.note?.trim() || null },
+        data: { memberId, amount, method: input.method, utr, paidOn: new Date(`${paid}T00:00:00Z`), proofFileKey: `fund/${file.filename}`, note: input.note?.trim() || null },
       });
-      await audit(req, 'FUND.SUBMIT', 'FundRequest', r.id, undefined, { amount: r.amount.toFixed(2), method: r.method, utr, paidOn: paid }, tx);
+      await audit(req, 'FUND.SUBMIT', 'FundRequest', r.id, undefined, { amount: r.amount.toFixed(2), method: r.method, utr, paidOn: paid, raisedBy: 'MEMBER' }, tx);
       return r;
     });
   } catch (e) {
@@ -103,7 +162,6 @@ export async function cancelFund(id: string, memberId: string, req: Request) {
   return { ok: true };
 }
 
-type Staff = { id: string; role: string };
 async function load(id: string) {
   const r = await prisma.fundRequest.findUnique({ where: { id } });
   if (!r) throw notFound('Fund request');
@@ -185,6 +243,8 @@ export async function rejectFund(id: string, user: Staff, reason: string, req: R
 export async function describeFunds(items: FundRequest[]) {
   const memberIds = [...new Set(items.map((i) => i.memberId))];
   const userIds = [...new Set(items.flatMap((i) => [i.financeBy, i.approvedBy, i.rejectedBy]).filter(Boolean))] as string[];
+  const raised = items.length ? await prisma.auditLog.findMany({ where: { action: 'FUND.ADMIN_RAISE', entityId: { in: items.map((i) => i.id) } }, select: { entityId: true, actorId: true } }) : [];
+  raised.forEach((r) => r.actorId && userIds.push(r.actorId));
   const [members, users] = await Promise.all([
     prisma.member.findMany({ where: { id: { in: memberIds } }, select: { id: true, distributorCode: true, fullName: true, status: true, user: { select: { mobile: true } }, wallet: { select: { billingBalance: true } } } }),
     prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, email: true, mobile: true, role: true } }),
@@ -199,7 +259,8 @@ export async function describeFunds(items: FundRequest[]) {
     return {
       id: i.id, status: i.status, amount: Number(i.amount), method: i.method, utr: i.utr, paidOn: ymd(i.paidOn), note: i.note,
       receiptNo: i.receiptNo, rejectReason: i.rejectReason, createdAt: i.createdAt, financeAt: i.financeAt, approvedAt: i.approvedAt,
-      financeBy: i.financeBy, financeByName: who(i.financeBy), approvedByName: who(i.approvedBy), rejectedByName: who(i.rejectedBy),
+      financeBy: i.financeBy, financeByName: who(i.financeBy), hasProof: !!i.proofFileKey,
+      raisedByAdmin: raised.some((r) => r.entityId === i.id), raisedByName: who(raised.find((r) => r.entityId === i.id)?.actorId ?? null) ?? 'Distributor', approvedByName: who(i.approvedBy), rejectedByName: who(i.rejectedBy),
       member: { id: i.memberId, code: m?.distributorCode ?? '—', name: m?.fullName ?? '—', mobile: m?.user.mobile ?? null, status: m?.status ?? 'DELETED', billingBalance: Number(m?.wallet?.billingBalance ?? 0) },
     };
   });
@@ -209,6 +270,7 @@ export async function describeFunds(items: FundRequest[]) {
 export async function fundProofPath(id: string, memberId?: string) {
   const r = await prisma.fundRequest.findUnique({ where: { id } });
   if (!r || (memberId && r.memberId !== memberId)) throw notFound('Proof file');
+  if (!r.proofFileKey) throw badRequest('No proof was uploaded for this request (it was raised by an admin)');
   const file = path.resolve(env.UPLOAD_DIR, r.proofFileKey);
   if (!file.startsWith(path.resolve(env.UPLOAD_DIR)) || !fs.existsSync(file)) throw notFound('Proof file');
   return file;

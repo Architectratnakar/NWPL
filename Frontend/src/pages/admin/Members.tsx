@@ -9,6 +9,7 @@ import { bv, date, dateTime, inr, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 import ResetPasswordModal, { type ResetTarget } from '@/components/ResetPasswordModal';
 import { AdjustmentTable, AdjustWalletModal, fetchAdjustments } from '@/components/WalletAdjust';
+import { RaiseFundModal } from '@/components/RaiseFund';
 
 export function MembersList() {
   const nav = useNavigate();
@@ -66,6 +67,7 @@ export function MemberDetail() {
   const [pwOpen, setPwOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const [adjOpen, setAdjOpen] = useState(false);
+  const [fundOpen, setFundOpen] = useState(false);
   const [form, setForm] = useState<any>({});
   const { busy, run } = useAction();
   const isSuper = hasRole('ADMIN_SUPER');
@@ -140,6 +142,7 @@ export function MemberDetail() {
           <Button variant="outline" icon={<GitFork className="h-4 w-4" />} onClick={() => nav(`/admin/genealogy?code=${m.distributorCode}`)}>Tree</Button>
           {canEdit && <Button variant="outline" icon={<ShieldAlert className="h-4 w-4" />} onClick={openEdit}>{isSuper ? 'Edit full profile' : 'Edit / status'}</Button>}
           {isFinance && <Button variant="outline" icon={<WalletCards className="h-4 w-4" />} onClick={() => setAdjOpen(true)}>Adjust wallet</Button>}
+          {isFinance && <Button variant="outline" icon={<WalletCards className="h-4 w-4" />} onClick={() => setFundOpen(true)}>Add fund</Button>}
           {hasRole('ADMIN_SUPER') && <Button variant="outline" icon={<IndianRupee className="h-4 w-4" />} onClick={() => nav(`/admin/income?member=${m.id}`)}>Income</Button>}
           {isSuper && <Button variant="outline" icon={<KeyRound className="h-4 w-4" />} onClick={() => setPwOpen(true)}>Reset password</Button>}
           {isSuper && <Button variant="outline" className="!border-red-200 !text-red-600 hover:!bg-red-50" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDelOpen(true)}>Delete</Button>}
@@ -227,6 +230,7 @@ export function MemberDetail() {
         </div>
       </Modal>
       {isFinance && <AdjustWalletModal open={adjOpen} onClose={() => setAdjOpen(false)} member={m} />}
+      {isFinance && <RaiseFundModal open={fundOpen} onClose={() => setFundOpen(false)} memberCode={m.distributorCode} />}
       {isSuper && <DeleteMemberModal open={delOpen} member={m} onClose={() => setDelOpen(false)}
         onTerminate={() => { setDelOpen(false); openEdit(); setForm((f: any) => ({ ...f, status: 'TERMINATED' })); }}
         onDeleted={() => nav('/admin/members', { replace: true })} />}

@@ -180,6 +180,11 @@ Each ledger entry records which wallet it moved (`WalletTxn.wallet`: INCOME / BI
 3. **Step 2:** the **Super Admin** **Approves** or **Rejects** it. Approving adds the money to the Billing wallet in one transaction and issues a numbered **Fund Receipt** (`FR/2026-27/000001`). The same person can't do both steps while maker-checker is on; with it off, the Super Admin can **Verify & approve** in one click.
 4. Each UTR can be used only once. A request can never be added twice.
 
+**Raised by an admin:** use **Fund Requests → New fund request**, or **Add fund** on a distributor's page. This is for cash paid at the office, or a bank credit the distributor didn't report. Proof is optional, and the UTR can be a receipt number.
+- Raised by a **Finance admin**: counts as step 1, so it waits for the Super Admin.
+- Raised by the **Super Admin**: Finance verifies first. With maker-checker off, the Super Admin can add it at once.
+- The distributor sees it marked "Added by the office".
+
 **Paying with it:** the pay screen has **Pay from Billing wallet**. If such an order is returned, the refund goes back to the Billing wallet.
 
 ### Withdrawals (Income wallet only)
@@ -195,9 +200,9 @@ Each ledger entry records which wallet it moved (`WalletTxn.wallet`: INCOME / BI
   - The UTR is checked (6–30 letters or digits, never used twice).
   - The list has filters for status, IST dates and distributor, with totals and a CSV.
 
-### One-time move of earlier admin credits
+### Moving earlier admin credits (automatic)
 
-Admin credits given before this update are still in the **Income wallet**. Move them to the Billing wallet once:
+Admin credits given before the Billing wallet existed sit in the **Income wallet**. **The server moves them to the Billing wallet by itself every time it starts.** It is safe to repeat: once moved, nothing more moves. To switch this off, set `AUTO_MOVE_ADJUSTMENTS=false`. The Super Admin can also check and run it under **Wallet Adjustments → Earlier admin credits**, or run it by hand:
 
 ```bash
 cd Backend

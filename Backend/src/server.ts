@@ -2,6 +2,7 @@ import { createApp } from './app';
 import { env } from './config/env';
 import { propagatePending } from './engine/bv';
 import { checkDatabase } from './lib/dbcheck';
+import { moveAdjustmentsToBilling } from './services/billingMove';
 
 async function main() {
   const db = await checkDatabase();
@@ -13,6 +14,17 @@ async function main() {
     if (env.SMS_PROVIDER === 'console') console.log('   ⚠️  SMS_PROVIDER=console: no SMS is sent, the OTP is printed in this log. Set fast2sms / msg91 / twilio in Backend/.env for real SMS.');
   } else {
     console.log('🔓 Super Admin OTP is OFF — Super Admin signs in with ID + password (set SUPER_ADMIN_OTP=true to turn it on).');
+  }
+  // Admin credits given before the Billing wallet existed are moved from the Income wallet to the Billing wallet.
+  // Safe on every start: after the first move there is nothing left to move. Switch off with AUTO_MOVE_ADJUSTMENTS=false.
+  if (db.ok && env.AUTO_MOVE_ADJUSTMENTS) {
+    moveAdjustmentsToBilling({ actor: 'system:startup' })
+      .then(({ count, total, rows }) => {
+        if (count) console.log(`💳 Moved ₹${total.toFixed(2)} of earlier admin credits to the Billing wallet for ${count} distributor(s): ${rows.filter((r) => Number(r.moved) > 0).map((r) => `${r.code} ₹${r.moved}`).join(', ')}`);
+        const failed = rows.filter((r) => r.status.startsWith('FAILED'));
+        if (failed.length) console.error('⚠️  Billing wallet move failed for', failed.map((r) => `${r.code}: ${r.status}`).join('; '));
+      })
+      .catch((e) => console.error('⚠️  Billing wallet move could not run:', e instanceof Error ? e.message : e));
   }
   const app = createApp();
   app.listen(env.PORT, () => {
