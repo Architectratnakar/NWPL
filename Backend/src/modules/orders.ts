@@ -4,7 +4,7 @@ import { createModule, memberOnly, PageQuery } from '../lib/openapi';
 import { badRequest, forbidden, notFound } from '../lib/http';
 import { isStaff } from '../lib/auth';
 import { env } from '../config/env';
-import { createOrder, markOrderPaid, requestReturn } from '../services/orders';
+import { BILLING_GATEWAY, createOrder, markOrderPaid, payFromBilling, requestReturn } from '../services/orders';
 import { renderInvoice } from '../services/invoice';
 import { audit } from '../lib/audit';
 import { cancelOrder, deleteOrder } from '../services/orderRemove';
@@ -38,6 +38,17 @@ m.post('/:id/pay', {
     if (order.status === 'CANCELLED') throw badRequest(`Order ${order.orderNo} is cancelled and cannot be paid. Place a new order.`);
     const paid = await markOrderPaid(order.id, 'DEMO', `DEMO-${Date.now()}`);
     await audit(req, 'ORDER.PAID', 'Order', order.id, undefined, { gateway: 'DEMO' });
+    return paid;
+  },
+});
+
+m.post('/:id/pay-billing', {
+  summary: 'Pay my unpaid order from my Billing wallet (admin credits + added funds). The income wallet can not pay orders.',
+  handler: async ({ user, params, req }) => {
+    const memberId = memberOnly(user);
+    const paid = await payFromBilling(params.id, memberId);
+    await audit(req, 'ORDER.PAID', 'Order', params.id, undefined, { gateway: BILLING_GATEWAY, amount: paid?.grandTotal });
+    await audit(req, 'WALLET.BILLING_SPEND', 'Member', memberId, undefined, { orderId: params.id, orderNo: paid?.orderNo, amount: paid?.grandTotal });
     return paid;
   },
 });

@@ -281,6 +281,7 @@ async function deleteBlockers(id: string) {
     prisma.withdrawal.count({ where: { memberId: id } }),
     prisma.autopoolEntry.count({ where: { memberId: id } }),
   ]);
+  const fundReqs = await prisma.fundRequest.count({ where: { memberId: id } });
   const why: string[] = [];
   if (!m.parentId && !m.sponsorId) why.push('This is the Company ID (top of the tree)');
   if (children) why.push(`${children} member(s) are placed directly under this ID in the tree`);
@@ -292,7 +293,9 @@ async function deleteBlockers(id: string) {
   if (txns) why.push(`${txns} wallet transaction(s)`);
   if (withdrawals) why.push(`${withdrawals} withdrawal(s)`);
   if (autopool) why.push('Autopool entry');
-  if (m.wallet && Number(m.wallet.balance) !== 0) why.push(`Wallet balance ₹${m.wallet.balance}`);
+  if (m.wallet && Number(m.wallet.balance) !== 0) why.push(`Income wallet balance ₹${m.wallet.balance}`);
+  if (m.wallet && Number(m.wallet.billingBalance) !== 0) why.push(`Billing wallet balance ₹${m.wallet.billingBalance}`);
+  if (fundReqs) why.push(`${fundReqs} Add-fund request(s)`);
   if (m.user.role !== 'MEMBER' || m.user.franchise) why.push('This login is also a staff / franchise login');
   return { member: m, blockers: why };
 }

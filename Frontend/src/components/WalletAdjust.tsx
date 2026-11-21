@@ -17,12 +17,18 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [now, setNow] = useState(true);
+  const [from, setFrom] = useState<'BILLING' | 'INCOME'>('BILLING'); // debit only
   const { busy, run } = useAction();
   const { data: rules } = useQuery({ queryKey: ['wallet-adjustments', 'rules'], queryFn: () => get('/admin/wallet-adjustments/rules'), enabled: open });
-  useEffect(() => { if (open) { setType('CREDIT'); setAmount(''); setReason(''); setNow(true); } }, [open]);
+  useEffect(() => { if (open) { setType('CREDIT'); setAmount(''); setReason(''); setNow(true); setFrom('BILLING'); } }, [open]);
   const instant = !!rules?.canApproveOwn && now;
 
-  const balance = num(member?.wallet?.balance);
+  const income = num(member?.wallet?.balance);
+  const billing = num(member?.wallet?.billingBalance);
+  // credits always go to the Billing wallet; a debit takes from the chosen wallet
+  const target = type === 'CREDIT' ? 'BILLING' : from;
+  const balance = target === 'BILLING' ? billing : income;
+  const targetLabel = target === 'BILLING' ? 'Billing wallet' : 'Income wallet';
   const amt = Number(amount);
   const blocked = member?.status === 'BLOCKED' || member?.status === 'TERMINATED';
   const amountError =
@@ -30,15 +36,15 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
       : !(amt > 0) ? 'Amount must be more than ₹0'
         : !/^\d+(\.\d{1,2})?$/.test(amount) ? 'At most 2 decimals (paise)'
           : amt > MAX_ADJUSTMENT ? `At most ₹${MAX_ADJUSTMENT.toLocaleString('en-IN')}`
-            : type === 'DEBIT' && amt > balance ? `Wallet balance is only ${inr(balance, 2)}` : null;
+            : type === 'DEBIT' && amt > balance ? `${targetLabel} balance is only ${inr(balance, 2)}` : null;
   const reasonError = reason && reason.trim().length < 10 ? 'At least 10 characters' : null;
   const ok = !blocked && !!amount && !amountError && reason.trim().length >= 10;
   const after = type === 'CREDIT' ? balance + (amt || 0) : balance - (amt || 0);
 
   const submit = () =>
-    run('adj', () => post(`/admin/members/${member.id}/wallet-adjustments`, { type, amount: amt, reason: reason.trim(), approveNow: instant || undefined }), {
+    run('adj', () => post(`/admin/members/${member.id}/wallet-adjustments`, { type, amount: amt, reason: reason.trim(), wallet: type === 'DEBIT' ? from : undefined, approveNow: instant || undefined }), {
       success: instant
-        ? `${inr(amt, 2)} ${type === 'CREDIT' ? 'credited to' : 'debited from'} ${member.fullName}'s wallet`
+        ? `${inr(amt, 2)} ${type === 'CREDIT' ? 'credited to' : 'debited from'} ${member.fullName}'s ${targetLabel}`
         : 'Request saved as PENDING. The wallet changes only after a second admin approves it (Wallet Adjustments → Pending).',
       invalidate: [...KEYS, 'admin-member'],
     }).then((r: any) => { if (r) { onClose(); if (r.status === 'APPROVED') openAuthed(`/admin/wallet-adjustments/${r.id}/note`); } });
@@ -47,10 +53,15 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
     <Modal open={open} onClose={onClose} title={`Adjust wallet — ${member?.distributorCode ?? ''}`}
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy === 'adj'} disabled={!ok} onClick={submit}>{instant ? (type === 'CREDIT' ? 'Credit now' : 'Debit now') : 'Raise request for approval'}</Button></>}>
       <div className="space-y-4">
-        <div className="flex items-center justify-between rounded-xl bg-slate-50 p-3 text-sm">
-          <span>{member?.fullName}<br /><span className="text-xs text-slate-500">Current wallet balance{member?.wallet?.onHold ? ' (on hold)' : ''}</span></span>
-          <b className="text-lg">{inr(balance, 2)}</b>
+        <div className="grid grid-cols-2 gap-2 text-sm">
+          <div className={clsx('rounded-xl p-3', target === 'BILLING' ? 'bg-brand-50 ring-1 ring-brand-200' : 'bg-slate-50')}>
+            <p className="text-xs text-slate-500">Billing wallet · orders only</p><b className="text-lg">{inr(billing, 2)}</b>
+          </div>
+          <div className={clsx('rounded-xl p-3', target === 'INCOME' ? 'bg-brand-50 ring-1 ring-brand-200' : 'bg-slate-50')}>
+            <p className="text-xs text-slate-500">Income wallet · withdrawable{member?.wallet?.onHold ? ' · on hold' : ''}</p><b className="text-lg">{inr(income, 2)}</b>
+          </div>
         </div>
+        <p className="-mt-2 text-xs text-slate-500">{member?.fullName} ({member?.distributorCode})</p>
         {blocked && <Callout tone="danger">This distributor is {String(member.status).toLowerCase()}. Wallet adjustments are not allowed.</Callout>}
         <div className="grid grid-cols-2 gap-2">
           {(['CREDIT', 'DEBIT'] as const).map((t) => (
@@ -61,6 +72,20 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
             </button>
           ))}
         </div>
+        {type === 'CREDIT' ? (
+          <p className="rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">Credits go to the Billing wallet: usable for orders only, cannot be withdrawn.</p>
+        ) : (
+          <Field label="Take from" hint={from === 'INCOME' ? 'Use the Income wallet only to correct income that was paid by mistake' : undefined}>
+            <div className="grid grid-cols-2 gap-2">
+              {(['BILLING', 'INCOME'] as const).map((k) => (
+                <button key={k} type="button" onClick={() => setFrom(k)}
+                  className={clsx('rounded-xl border-2 p-2 text-sm font-semibold transition', from === k ? 'border-red-500 bg-red-50 text-red-700' : 'border-slate-200 text-slate-500 hover:border-slate-300')}>
+                  {k === 'BILLING' ? 'Billing wallet (default)' : 'Income wallet'}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
         <Field label="Amount (₹) *" error={amountError ?? undefined} hint="More than ₹0, at most 2 decimals, up to ₹5,00,000">
           <Input inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} />
         </Field>
@@ -68,7 +93,7 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
           <Textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Pair income missed in closing of 10 Nov 2026" />
         </Field>
         {amt > 0 && !amountError && (
-          <p className="text-sm text-slate-600">After approval the balance will be <b>{inr(after, 2)}</b>. TDS and admin charges are deducted later, when the distributor withdraws.</p>
+          <p className="text-sm text-slate-600">After approval the {targetLabel} will be <b>{inr(after, 2)}</b>.</p>
         )}
         {rules && (rules.canApproveOwn ? (
           <label className="flex items-start gap-2 rounded-xl bg-brand-50 p-3 text-sm text-brand-900">
@@ -80,7 +105,7 @@ export function AdjustWalletModal({ open, onClose, member }: { open: boolean; on
         ) : (
           <Callout tone="info">Maker-checker is on: this is saved as <b>Pending</b>. The wallet changes only after a <b>different</b> Super Admin or Finance admin approves it under Wallet Adjustments → Pending.</Callout>
         ))}
-        {member?.wallet?.onHold && type === 'CREDIT' && <p className="text-xs text-amber-700">The wallet is on hold: the credit is allowed, but withdrawals stay blocked until the hold is removed.</p>}
+
       </div>
     </Modal>
   );
@@ -106,7 +131,7 @@ export function AdjustmentTable({ rows, loading, canApproveOwn, showMember = tru
       <DataTable loading={loading} rows={rows} empty="No wallet adjustments" columns={[
         { key: 'createdAt', header: 'Requested', render: (r: any) => <div><p>{dateTime(r.createdAt)}</p><p className="text-xs text-slate-500">by {r.requestedByName}{r.mine ? ' (you)' : ''}</p></div> },
         ...(showMember ? [{ key: 'member', header: 'Distributor', render: (r: any) => <div><p className="font-semibold">{r.member.name}</p><p className="text-xs text-brand-700">{r.member.code}{r.member.status !== 'ACTIVE' && r.member.status !== 'REGISTERED' ? ` · ${r.member.status.toLowerCase()}` : ''}</p></div> }] : []),
-        { key: 'amount', header: 'Amount', align: 'right' as const, render: (r: any) => <b className={r.type === 'CREDIT' ? 'text-brand-700' : 'text-red-600'}>{r.type === 'CREDIT' ? '+' : '−'} {inr(r.amount, 2)}</b> },
+        { key: 'amount', header: 'Amount', align: 'right' as const, render: (r: any) => <div><b className={r.type === 'CREDIT' ? 'text-brand-700' : 'text-red-600'}>{r.type === 'CREDIT' ? '+' : '−'} {inr(r.amount, 2)}</b><p className="text-[11px] text-slate-500">{r.wallet === 'BILLING' ? 'Billing wallet' : 'Income wallet'}</p></div> },
         { key: 'reason', header: 'Reason', render: (r: any) => <div className="max-w-xs"><p className="text-sm">{r.reason}</p>{r.rejectReason && <p className="mt-1 text-xs text-red-600">Rejected: {r.rejectReason}</p>}</div> },
         { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.decidedAt && <p className="mt-1 text-xs text-slate-500">{dateTime(r.decidedAt)}<br />by {r.decidedByName}</p>}</div> },
         { key: 'bal', header: 'Balance', align: 'right' as const, render: (r: any) => r.status === 'APPROVED' ? <span className="text-xs">{inr(r.balanceBefore, 2)} → <b>{inr(r.balanceAfter, 2)}</b></span> : <span className="text-xs text-slate-500">now {inr(r.member.walletBalance, 2)}</span> },
@@ -124,7 +149,8 @@ export function AdjustmentTable({ rows, loading, canApproveOwn, showMember = tru
         footer={<><Button variant="ghost" onClick={() => setApprove(null)}>Cancel</Button><Button loading={busy === 'ap'} onClick={doApprove}>{approve?.type === 'CREDIT' ? 'Approve & credit' : 'Approve & debit'}</Button></>}>
         {approve && (
           <div className="space-y-2 text-sm">
-            <p><b>{approve.type === 'CREDIT' ? 'Add' : 'Take'} {inr(approve.amount, 2)}</b> {approve.type === 'CREDIT' ? 'to' : 'from'} the wallet of <b>{approve.member.name}</b> ({approve.member.code}).</p>
+            <p><b>{approve.type === 'CREDIT' ? 'Add' : 'Take'} {inr(approve.amount, 2)}</b> {approve.type === 'CREDIT' ? 'to' : 'from'} the <b>{approve.wallet === 'BILLING' ? 'Billing wallet' : 'Income wallet'}</b> of <b>{approve.member.name}</b> ({approve.member.code}).</p>
+            {approve.wallet === 'BILLING' && approve.type === 'CREDIT' && <p className="text-xs font-semibold text-amber-800">Billing wallet money is for orders only and cannot be withdrawn.</p>}
             <p className="text-slate-600">Reason: {approve.reason}</p>
             <p className="text-slate-600">Balance now {inr(approve.member.walletBalance, 2)} → after {inr(num(approve.member.walletBalance) + (approve.type === 'CREDIT' ? 1 : -1) * approve.amount, 2)}</p>
             <p className="text-xs text-slate-500">A numbered {approve.type === 'CREDIT' ? 'Credit' : 'Debit'} Note is issued and opens for printing. This cannot be undone; to correct it, raise an opposite adjustment.</p>

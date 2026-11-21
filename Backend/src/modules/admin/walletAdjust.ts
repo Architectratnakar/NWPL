@@ -25,6 +25,7 @@ walletAdjust.post('/members/:id/wallet-adjustments', {
     type: z.enum(['CREDIT', 'DEBIT']),
     amount: Amount.openapi({ description: '₹, more than 0, at most 2 decimals, max 5,00,000' }),
     reason: z.string().trim().min(10, 'Reason must be at least 10 characters').max(300),
+    wallet: z.enum(['BILLING', 'INCOME']).optional().openapi({ description: 'DEBIT only: take from the Billing wallet (default) or the Income wallet (to correct income paid by mistake). Credits always go to the Billing wallet.' }),
     approveNow: z.boolean().optional().openapi({ description: 'Super Admin only, and only when maker-checker is OFF: approve in the same click ("Credit now")' }),
   }),
   handler: async ({ params, body, user, req }) => {
@@ -93,7 +94,7 @@ walletAdjust.get('/wallet-adjustments', {
       const ist = (d: Date | null) => (d ? new Date(d.getTime() + 330 * 60_000).toISOString().replace('T', ' ').slice(0, 16) : '');
       const cols: [string, (r: (typeof rows)[number]) => unknown][] = [
         ['Requested at (IST)', (r) => ist(r.createdAt)], ['Distributor ID', (r) => r.member.code], ['Name', (r) => r.member.name],
-        ['Type', (r) => r.type], ['Amount', (r) => r.amount.toFixed(2)], ['Reason', (r) => r.reason], ['Status', (r) => r.status],
+        ['Type', (r) => r.type], ['Wallet', (r) => (r.wallet === 'BILLING' ? 'Billing' : 'Income')], ['Amount', (r) => r.amount.toFixed(2)], ['Reason', (r) => r.reason], ['Status', (r) => r.status],
         ['Note no.', (r) => r.noteNo], ['Balance before', (r) => r.balanceBefore?.toFixed(2)], ['Balance after', (r) => r.balanceAfter?.toFixed(2)],
         ['Requested by', (r) => r.requestedByName], ['Decided by', (r) => r.decidedByName], ['Decided at (IST)', (r) => ist(r.decidedAt)], ['Reject reason', (r) => r.rejectReason],
       ];

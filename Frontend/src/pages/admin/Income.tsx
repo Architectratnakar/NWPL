@@ -17,7 +17,6 @@ const TYPES = [
   { value: 'ROYALTY', label: 'Royalty' },
   { value: 'LEVEL_REWARD', label: 'Level reward (LRB)' },
   { value: 'AUTOPOOL', label: 'Autopool' },
-  { value: 'ADJUSTMENT', label: 'Admin adjustment' },
 ];
 const typeLabel = (v: string) => TYPES.find((x) => x.value === v)?.label ?? v;
 
@@ -74,7 +73,7 @@ export default function AdminIncome() {
   const s = data?.summary;
   const t = (k: string) => s?.byType.find((x: { type: string }) => x.type === k);
   const sumOf = (keys: string[]) => keys.reduce((a, k) => a + (t(k)?.amount ?? 0), 0);
-  const OTHER = ['RETAIL_PROFIT', 'LEADERSHIP', 'ROYALTY', 'LEVEL_REWARD', 'AUTOPOOL', 'ADJUSTMENT'];
+  const OTHER = ['RETAIL_PROFIT', 'LEADERSHIP', 'ROYALTY', 'LEVEL_REWARD', 'AUTOPOOL'];
 
   const preset = PRESETS.find((p) => { const [f, tt] = p.range(); return f === from && tt === to; })?.key ?? 'custom';
   const applyPreset = (key: string) => {
@@ -164,7 +163,7 @@ export default function AdminIncome() {
         />
         {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
       </Card>
-      <p className="mt-3 text-xs text-slate-500">Dates are Indian time (IST) and use the closing date; only POSTED closings and approved admin adjustments count. "Withdrawn" and "Wallet" are all-time figures.</p>
+      <p className="mt-3 text-xs text-slate-500">Dates are Indian time (IST) and use the closing date; only POSTED closings count. Admin wallet credits go to the Billing wallet and are not income. "Withdrawn" and "Wallet" are all-time figures.</p>
 
       {open && <DistributorIncome memberId={open} range={{ from, to, type }} onClose={() => openMember(null)} onProfile={(id) => nav(`/admin/members/${id}`)} />}
     </div>
@@ -218,19 +217,6 @@ function DistributorIncome({ memberId, range, onClose, onProfile }: { memberId: 
               <Pagination page={page} pageSize={data.lines.pageSize} total={data.lines.total} onChange={setPage} />
             </div>
           </div>
-
-          {data.adjustments?.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Admin wallet adjustments in this period</p>
-              <div className="overflow-hidden rounded-xl border border-slate-200">
-                <DataTable rows={data.adjustments} columns={[
-                  { key: 'at', header: 'Date', render: (r: any) => dateTime(r.at) },
-                  { key: 'note', header: 'Details', render: (r: any) => <span className="text-xs">{r.note}</span> },
-                  { key: 'amount', header: 'Amount', align: 'right', render: (r: any) => <b className={r.type === 'CREDIT' ? 'text-brand-700' : 'text-red-600'}>{r.type === 'CREDIT' ? '+' : '−'} {inr(r.amount, 2)}</b> },
-                ]} />
-              </div>
-            </div>
-          )}
 
           {data.withdrawals.length > 0 && (
             <div>

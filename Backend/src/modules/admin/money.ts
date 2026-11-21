@@ -10,6 +10,7 @@ import { decrypt } from '../../lib/crypto';
 import { approveClosing, deleteClosing, postClosing, runClosing } from '../../engine/closing';
 import { propagatePending } from '../../engine/bv';
 import { creditWallet } from '../../services/wallet';
+import { decideWithdrawal, renderPayoutSlip } from '../../services/withdrawal';
 import type { TicketMessage } from '../tickets';
 
 /* ======================= CLOSINGS ======================= */
@@ -101,45 +102,81 @@ closings.post('/propagate', {
 /* ======================= WITHDRAWALS ======================= */
 export const withdrawals = createModule('/admin/withdrawals', 'Admin · Withdrawals');
 
+const WStatus = z.enum(['REQUESTED', 'APPROVED', 'PAID', 'REJECTED', 'CANCELLED']);
+const IST_MS = 330 * 60_000;
+
 withdrawals.get('/', {
-  summary: 'Withdrawal requests',
+  summary: 'Withdrawal requests: filters (status, IST date range, distributor), totals, ?format=csv',
   access: ROLES.FINANCE,
-  query: PageQuery.extend({ status: z.enum(['REQUESTED', 'APPROVED', 'PAID', 'REJECTED']).optional() }),
-  handler: async ({ query }) => {
-    const where = { status: query.status };
-    const [items, total, sums] = await Promise.all([
-      prisma.withdrawal.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { wallet: { include: { member: { select: { distributorCode: true, fullName: true, kycStatus: true, bank: { select: { accountLast4: true, ifsc: true, bankName: true, verified: true } } } } } } } }),
+  raw: true,
+  query: PageQuery.extend({
+    status: WStatus.optional(),
+    q: z.string().trim().optional().openapi({ description: 'Distributor ID, name or UTR' }),
+    from: z.coerce.date().optional().openapi({ description: 'Requested from (IST day)' }),
+    to: z.coerce.date().optional().openapi({ description: 'Requested to (IST day)' }),
+    format: z.enum(['json', 'csv']).default('json'),
+  }),
+  handler: async ({ query, res, user }) => {
+    if (query.from && query.to && query.to < query.from) throw badRequest('"To" date must be on or after the "From" date');
+    const created: Prisma.DateTimeFilter = {};
+    if (query.from) created.gte = new Date(query.from.getTime() - IST_MS);
+    if (query.to) created.lt = new Date(query.to.getTime() - IST_MS + 86_400_000);
+    const where: Prisma.WithdrawalWhereInput = {
+      status: query.status,
+      ...(query.from || query.to ? { createdAt: created } : {}),
+      ...(query.q ? { OR: [
+        { utr: { contains: query.q.replace(/\s+/g, ''), mode: 'insensitive' } },
+        { wallet: { member: { OR: [{ distributorCode: { contains: query.q, mode: 'insensitive' } }, { fullName: { contains: query.q, mode: 'insensitive' } }] } } },
+      ] } : {}),
+    };
+    const csv = query.format === 'csv';
+    const include = { wallet: { include: { member: { select: { distributorCode: true, fullName: true, kycStatus: true, bank: { select: { accountLast4: true, ifsc: true, bankName: true, verified: true } } } } } } } as const;
+    const [items, total, sums, byStatus] = await Promise.all([
+      prisma.withdrawal.findMany({ where, orderBy: { createdAt: query.status === 'REQUESTED' || query.status === 'APPROVED' ? 'asc' : 'desc' }, skip: csv ? 0 : (query.page - 1) * query.pageSize, take: csv ? 50_000 : query.pageSize, include }),
       prisma.withdrawal.count({ where }),
-      prisma.withdrawal.groupBy({ by: ['status'], _sum: { net: true }, _count: true }),
+      prisma.withdrawal.aggregate({ where, _sum: { gross: true, tds: true, adminCharge: true, net: true } }),
+      prisma.withdrawal.groupBy({ by: ['status'], where: { ...where, status: undefined }, _sum: { net: true }, _count: true }),
     ]);
-    return { items: items.map(({ wallet, ...w }) => ({ ...w, member: wallet.member })), total, page: query.page, pageSize: query.pageSize, summary: sums };
+    const staffIds = [...new Set(items.flatMap((w) => [w.approvedBy, w.paidBy]).filter(Boolean))] as string[];
+    const staff = await prisma.user.findMany({ where: { id: { in: staffIds } }, select: { id: true, email: true, mobile: true } });
+    const who = (id: string | null) => (id ? staff.find((u) => u.id === id)?.email ?? staff.find((u) => u.id === id)?.mobile ?? id : null);
+    const rows = items.map(({ wallet, ...w }) => ({ ...w, member: wallet.member, approvedByName: who(w.approvedBy), paidByName: who(w.paidBy), mineApproved: w.approvedBy === user.id }));
+
+    if (csv) {
+      const ist = (d: Date | null) => (d ? new Date(d.getTime() + IST_MS).toISOString().replace('T', ' ').slice(0, 16) : '');
+      const head = ['Requested (IST)', 'Distributor ID', 'Name', 'Gross', 'TDS', 'Admin charge', 'Net', 'Status', 'UTR', 'Paid on (IST)', 'Bank', 'A/c last 4', 'IFSC', 'Approved by', 'Paid by', 'Reject reason'];
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = rows.map((r) => [ist(r.createdAt), r.member.distributorCode, r.member.fullName, r.gross, r.tds, r.adminCharge, r.net, r.status, r.utr, ist(r.paidAt), r.member.bank?.bankName, r.member.bank?.accountLast4, r.member.bank?.ifsc, r.approvedByName, r.paidByName, r.rejectReason].map(esc).join(','));
+      lines.push(['TOTAL', '', '', sums._sum.gross ?? 0, sums._sum.tds ?? 0, sums._sum.adminCharge ?? 0, sums._sum.net ?? 0].map(esc).join(','));
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="withdrawals-${(query.status ?? 'all').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv"`);
+      res.send('﻿' + [head.map(esc).join(','), ...lines].join('\n'));
+      return;
+    }
+    const { values } = await getSettings();
+    res.json({
+      data: {
+        items: rows, total, page: query.page, pageSize: query.pageSize,
+        totals: { gross: Number(sums._sum.gross ?? 0), tds: Number(sums._sum.tds ?? 0), adminCharge: Number(sums._sum.adminCharge ?? 0), net: Number(sums._sum.net ?? 0) },
+        summary: byStatus, counts: Object.fromEntries(WStatus.options.map((st) => [st, byStatus.find((b) => b.status === st)?._count ?? 0])),
+        makerChecker: values.makerChecker,
+      },
+    });
   },
 });
 
 withdrawals.post('/:id/decision', {
-  summary: 'Approve, reject (refund to wallet) or mark paid with bank UTR',
+  summary: 'Approve, reject (reason required, refund to income wallet) or mark paid with a unique bank UTR',
   access: ROLES.FINANCE,
   body: z.object({ action: z.enum(['APPROVE', 'REJECT', 'PAID']), utr: z.string().optional(), reason: z.string().optional() }),
-  handler: async ({ params, body, user, req }) => {
-    const w = await prisma.withdrawal.findUnique({ where: { id: params.id } });
-    if (!w) throw notFound('Withdrawal');
-    if (body.action === 'APPROVE') {
-      if (w.status !== 'REQUESTED') throw badRequest('Only new requests can be approved');
-      await prisma.withdrawal.update({ where: { id: w.id }, data: { status: 'APPROVED', approvedBy: user.id } });
-    } else if (body.action === 'PAID') {
-      if (w.status !== 'APPROVED') throw badRequest('Approve the request first');
-      if (!body.utr) throw badRequest('Enter the bank UTR / reference number');
-      await prisma.withdrawal.update({ where: { id: w.id }, data: { status: 'PAID', utr: body.utr, paidAt: new Date() } });
-    } else {
-      if (!['REQUESTED', 'APPROVED'].includes(w.status)) throw badRequest('This request cannot be rejected');
-      await prisma.$transaction(async (tx) => {
-        await tx.withdrawal.update({ where: { id: w.id }, data: { status: 'REJECTED', approvedBy: user.id } });
-        await creditWallet(tx, w.memberId, w.gross, 'WITHDRAWAL_REVERSAL', w.id, null, `Withdrawal rejected${body.reason ? ': ' + body.reason : ''}`);
-      });
-    }
-    await audit(req, `WITHDRAWAL.${body.action}`, 'Withdrawal', w.id, { status: w.status }, body);
-    return { ok: true };
-  },
+  handler: ({ params, body, user, req }) => decideWithdrawal(params.id, user, body, req),
+});
+
+withdrawals.get('/:id/slip', {
+  summary: 'Payout slip of a PAID withdrawal (printable HTML)',
+  access: ROLES.FINANCE,
+  raw: true,
+  handler: async ({ params, res }) => { res.type('html').send(await renderPayoutSlip(params.id)); },
 });
 
 withdrawals.get('/bank-file', {

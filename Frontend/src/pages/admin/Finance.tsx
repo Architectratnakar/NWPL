@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Award, CheckCheck, ClipboardList, Download, FileText, HandCoins, Play, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Award, CheckCheck, ClipboardList, Download, FileText, HandCoins, Play, Search, Send, Trash2 } from 'lucide-react';
 import { del, get, openAuthed, patch, post, put } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
-import { Badge, Button, Callout, Card, DataTable, Field, Input, Modal, PageHeader, PageLoader, Pagination, Select, StatCard, Tabs } from '@/components/ui';
+import { Badge, Button, Callout, Card, DataTable, Field, Input, Modal, PageHeader, PageLoader, Pagination, Select, StatCard, Tabs, Textarea } from '@/components/ui';
 import { bv, compactInr, date, dateTime, incomeNote, inr, num, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 
@@ -97,43 +97,94 @@ export function ClosingDetail() {
 export function Withdrawals() {
   const [status, setStatus] = useState('REQUESTED');
   const [page, setPage] = useState(1);
-  const { data, isLoading } = useQuery({ queryKey: ['admin-withdrawals', status, page], queryFn: () => get('/admin/withdrawals', { status: status || undefined, page }) });
+  const [q, setQ] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const dateErr = from && to && to < from;
+  const params = { status: status || undefined, page, q: q.trim() || undefined, from: from || undefined, to: to || undefined };
+  const { data, isLoading } = useQuery({ queryKey: ['admin-withdrawals', params], queryFn: () => get('/admin/withdrawals', params), enabled: !dateErr });
   const [paid, setPaid] = useState<any>(null);
   const [utr, setUtr] = useState('');
+  const [rej, setRej] = useState<any>(null);
+  const [reason, setReason] = useState('');
   const { busy, run } = useAction();
-  const act = (id: string, action: string, extra: object = {}) => run(id + action, () => post(`/admin/withdrawals/${id}/decision`, { action, ...extra }), { success: `Withdrawal ${action.toLowerCase()}`, invalidate: ['admin-withdrawals', 'admin-dashboard'] });
+  const act = (id: string, action: string, extra: object = {}) => run(id + action, () => post(`/admin/withdrawals/${id}/decision`, { action, ...extra }), { success: ({ APPROVE: 'Withdrawal approved', REJECT: 'Withdrawal rejected — money back in the Income wallet', PAID: 'Withdrawal marked paid' } as Record<string, string>)[action], invalidate: ['admin-withdrawals', 'admin-dashboard'] });
   const s = (k: string) => data?.summary.find((x: any) => x.status === k);
+  const mc = data?.makerChecker ?? true;
+  const utrClean = utr.replace(/\s+/g, '').toUpperCase();
+  const utrErr = utr && !/^[A-Z0-9]{6,30}$/.test(utrClean) ? '6–30 letters or digits' : null;
+  const csv = () => {
+    const u = new URLSearchParams({ format: 'csv' });
+    if (status) u.set('status', status);
+    if (q.trim()) u.set('q', q.trim());
+    if (from) u.set('from', from);
+    if (to) u.set('to', to);
+    openAuthed(`/admin/withdrawals?${u}`, `withdrawals-${(status || 'all').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`);
+  };
   return (
     <div>
-      <PageHeader icon={<HandCoins className="h-5 w-5" />} title="Withdrawals" subtitle="Approve requests, export the bank file, then mark paid with the UTR"
-        actions={<Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={() => openAuthed('/admin/withdrawals/bank-file', `bank-file-${new Date().toISOString().slice(0, 10)}.csv`)}>Bank file (approved)</Button>} />
+      <PageHeader icon={<HandCoins className="h-5 w-5" />} title="Withdrawals" subtitle="Income wallet payouts only. Approve, export the bank file, then mark paid with the UTR."
+        actions={<>
+          <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={csv}>Download CSV</Button>
+          <Button variant="outline" icon={<Download className="h-4 w-4" />} onClick={() => openAuthed('/admin/withdrawals/bank-file', `bank-file-${new Date().toISOString().slice(0, 10)}.csv`)}>Bank file (approved)</Button>
+        </>} />
       <div className="mb-5 grid gap-4 sm:grid-cols-3">
         <StatCard label="New requests" value={s('REQUESTED')?._count ?? 0} sub={inr(s('REQUESTED')?._sum.net)} tone="gold" />
         <StatCard label="Approved, to pay" value={s('APPROVED')?._count ?? 0} sub={inr(s('APPROVED')?._sum.net)} tone="blue" />
         <StatCard label="Paid" value={s('PAID')?._count ?? 0} sub={inr(s('PAID')?._sum.net)} />
       </div>
-      <Tabs value={status} onChange={(v) => { setStatus(v); setPage(1); }} tabs={[{ value: 'REQUESTED', label: 'New' }, { value: 'APPROVED', label: 'Approved' }, { value: 'PAID', label: 'Paid' }, { value: 'REJECTED', label: 'Rejected' }]} />
+      {data && <div className="mb-4"><Callout tone={mc ? 'info' : 'warn'}>{mc ? 'Maker-checker is on: the admin who approved a withdrawal cannot also mark it paid.' : 'Maker-checker is off: the same admin may approve and mark paid.'}</Callout></div>}
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <Tabs value={status} onChange={(v) => { setStatus(v); setPage(1); }} tabs={[
+          { value: 'REQUESTED', label: 'New', count: data?.counts?.REQUESTED }, { value: 'APPROVED', label: 'Approved', count: data?.counts?.APPROVED },
+          { value: 'PAID', label: 'Paid' }, { value: 'REJECTED', label: 'Rejected' }, { value: 'CANCELLED', label: 'Cancelled' }, { value: '', label: 'All' },
+        ]} />
+        <div className="grid gap-2 sm:grid-cols-[1fr_150px_150px] lg:w-[560px]">
+          <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input className="pl-9" placeholder="ID, name or UTR" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+          <Input type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPage(1); }} aria-label="From date" />
+          <Input type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setPage(1); }} aria-label="To date" />
+        </div>
+      </div>
+      {data && (
+        <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 rounded-xl bg-slate-50 px-4 py-2 text-sm">
+          <span>{data.total} withdrawal(s){dateErr ? '' : ' in this view'}</span>
+          <span>Gross <b>{inr(data.totals.gross, 2)}</b></span><span>TDS <b>{inr(data.totals.tds, 2)}</b></span>
+          <span>Admin charge <b>{inr(data.totals.adminCharge, 2)}</b></span><span>Net <b>{inr(data.totals.net, 2)}</b></span>
+        </div>
+      )}
       <Card noPad>
-        <DataTable loading={isLoading} rows={data?.items} empty="Nothing here" columns={[
+        <DataTable loading={isLoading} rows={data?.items} empty={dateErr ? '"To" must be on or after "From"' : 'Nothing here'} columns={[
           { key: 'createdAt', header: 'Requested', render: (r: any) => dateTime(r.createdAt) },
           { key: 'member', header: 'Distributor', render: (r: any) => <div><p className="font-semibold">{r.member.fullName}</p><p className="text-xs text-brand-700">{r.member.distributorCode}</p></div> },
-          { key: 'bank', header: 'Bank', render: (r: any) => r.member.bank ? <span className="text-xs">••••{r.member.bank.accountLast4} · {r.member.bank.ifsc}<br />{r.member.bank.verified ? '✓ verified' : '⚠ not verified'}</span> : <span className="text-red-600">No bank</span> },
+          { key: 'bank', header: 'Bank', render: (r: any) => r.member.bank ? <span className="text-xs">{r.member.bank.bankName ? `${r.member.bank.bankName} · ` : ''}••••{r.member.bank.accountLast4} · {r.member.bank.ifsc}<br />{r.member.bank.verified ? '✓ verified' : '⚠ not verified'}</span> : <span className="text-red-600">No bank</span> },
           { key: 'gross', header: 'Gross', align: 'right', render: (r: any) => inr(r.gross, 2) },
           { key: 'ded', header: 'TDS + admin', align: 'right', render: (r: any) => inr(num(r.tds) + num(r.adminCharge), 2) },
           { key: 'net', header: 'Net', align: 'right', render: (r: any) => <b>{inr(r.net, 2)}</b> },
-          { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.utr && <p className="mt-1 text-xs text-slate-500">UTR {r.utr}</p>}</div> },
+          { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />
+            {r.utr && <p className="mt-1 text-xs text-slate-500">UTR {r.utr}</p>}
+            {r.approvedByName && r.status !== 'REJECTED' && <p className="text-[11px] text-slate-500">Approved by {r.approvedByName}{r.mineApproved ? ' (you)' : ''}</p>}
+            {r.paidByName && <p className="text-[11px] text-slate-500">Paid by {r.paidByName}</p>}
+            {r.rejectReason && <p className="mt-1 max-w-[220px] text-xs text-red-600">{r.rejectReason}</p>}</div> },
           { key: 'a', header: '', align: 'right', render: (r: any) => <div className="flex justify-end gap-1">
             {r.status === 'REQUESTED' && <Button size="sm" variant="secondary" loading={busy === r.id + 'APPROVE'} onClick={() => act(r.id, 'APPROVE')}>Approve</Button>}
-            {r.status === 'APPROVED' && <Button size="sm" variant="secondary" onClick={() => setPaid(r)}>Mark paid</Button>}
-            {['REQUESTED', 'APPROVED'].includes(r.status) && <Button size="sm" variant="ghost" loading={busy === r.id + 'REJECT'} onClick={() => confirm('Reject and refund the amount to the wallet?') && act(r.id, 'REJECT')}>Reject</Button>}
+            {r.status === 'APPROVED' && (mc && r.mineApproved
+              ? <span className="max-w-[150px] text-right text-xs text-amber-700">You approved it — another admin must mark it paid</span>
+              : <Button size="sm" variant="secondary" onClick={() => { setUtr(''); setPaid(r); }}>Mark paid</Button>)}
+            {['REQUESTED', 'APPROVED'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => { setReason(''); setRej(r); }}>Reject</Button>}
+            {r.status === 'PAID' && <Button size="sm" variant="ghost" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/admin/withdrawals/${r.id}/slip`)}>Slip</Button>}
           </div> },
         ]} />
         {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
       </Card>
       <Modal open={!!paid} onClose={() => setPaid(null)} title="Mark as paid" size="sm"
-        footer={<Button disabled={!utr} loading={busy === paid?.id + 'PAID'} onClick={() => act(paid.id, 'PAID', { utr }).then(() => { setPaid(null); setUtr(''); })}>Confirm payment</Button>}>
-        <p className="mb-3 text-sm">Net {inr(paid?.net, 2)} to {paid?.member.fullName}</p>
-        <Field label="Bank UTR / reference number"><Input value={utr} onChange={(e) => setUtr(e.target.value)} /></Field>
+        footer={<Button disabled={!utr || !!utrErr} loading={busy === paid?.id + 'PAID'} onClick={() => act(paid.id, 'PAID', { utr: utrClean }).then((r) => { if (r) { setPaid(null); setUtr(''); } })}>Confirm payment</Button>}>
+        <p className="mb-3 text-sm">Net <b>{inr(paid?.net, 2)}</b> to {paid?.member.fullName} · ••••{paid?.member.bank?.accountLast4}</p>
+        <Field label="Bank UTR / reference number *" error={utrErr ?? undefined} hint="6–30 letters or digits. Each UTR can be used only once."><Input value={utr} onChange={(e) => setUtr(e.target.value)} /></Field>
+      </Modal>
+      <Modal open={!!rej} onClose={() => setRej(null)} title="Reject withdrawal" size="sm"
+        footer={<><Button variant="ghost" onClick={() => setRej(null)}>Cancel</Button><Button variant="danger" disabled={reason.trim().length < 5} loading={busy === rej?.id + 'REJECT'} onClick={() => act(rej.id, 'REJECT', { reason: reason.trim() }).then((r) => { if (r) setRej(null); })}>Reject & refund</Button></>}>
+        <p className="mb-3 text-sm">{inr(rej?.gross, 2)} goes back to {rej?.member.fullName}'s Income wallet.</p>
+        <Field label="Reason *" hint="At least 5 characters — the distributor sees this"><Textarea value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></Field>
       </Modal>
     </div>
   );

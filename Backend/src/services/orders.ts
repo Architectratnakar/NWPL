@@ -6,6 +6,10 @@ import { propagatePosting } from '../engine/bv';
 import { getSettings } from '../lib/settings';
 import { enterAutopool } from '../engine/autopool';
 import { createFranchiseCommission, franchiseReturnStockIn, franchiseSaleStockOut } from './franchise';
+import { creditBilling, debitBilling } from './wallet';
+
+/** Payment gateway name for orders paid from the member's Billing wallet */
+export const BILLING_GATEWAY = 'BILLING_WALLET';
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 
@@ -119,7 +123,14 @@ export async function createOrder(input: CreateOrderInput) {
  * Called when the payment gateway confirms payment (here: the DEMO gateway).
  * Idempotent: paying an already-paid order does nothing.
  */
-export async function markOrderPaid(orderId: string, gateway = 'DEMO', gatewayRef?: string, actorId = 'system') {
+export async function markOrderPaid(
+  orderId: string,
+  gateway = 'DEMO',
+  gatewayRef?: string,
+  actorId = 'system',
+  /** runs INSIDE the payment transaction after the order is claimed (e.g. debit the Billing wallet); if it throws, nothing is paid */
+  opts?: { inTx?: (tx: Prisma.TransactionClient, order: { id: string; orderNo: string; memberId: string; grandTotal: Prisma.Decimal }) => Promise<unknown> },
+) {
   const { values: s } = await getSettings();
   const posting = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({ where: { id: orderId } });
@@ -130,6 +141,7 @@ export async function markOrderPaid(orderId: string, gateway = 'DEMO', gatewayRe
     const claimed = await tx.order.updateMany({ where: { id: orderId, status: 'PENDING_PAYMENT' }, data: { status: 'INVOICED', paidAt: new Date() } });
     if (claimed.count !== 1) return null;
     await tx.order.update({ where: { id: orderId }, data: { invoiceNo: await nextInvoiceNo(tx) } });
+    if (opts?.inTx) await opts.inTx(tx, { id: order.id, orderNo: order.orderNo, memberId: order.memberId!, grandTotal: order.grandTotal });
     await tx.payment.create({ data: { orderId, gateway, gatewayRef: gatewayRef ?? `${gateway}-${orderId}`, amount: order.grandTotal, status: 'SUCCESS' } });
 
     const member = await tx.member.findUniqueOrThrow({ where: { id: order.memberId! } });
@@ -176,6 +188,9 @@ export async function approveReturn(returnId: string, actorId = 'system') {
     const order = rr.order;
     await tx.returnRequest.update({ where: { id: returnId }, data: { status: 'REFUNDED' } });
     await tx.order.update({ where: { id: order.id }, data: { status: 'RETURNED' } });
+    // paid from the Billing wallet → the refund goes back to the Billing wallet (never to the income wallet, never to a bank)
+    const billingPaid = await tx.payment.findMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: BILLING_GATEWAY } });
+    for (const p of billingPaid) await creditBilling(tx, order.memberId!, p.amount, 'ORDER_REFUND', returnId, `Refund for returned order ${order.orderNo}`);
     await tx.payment.updateMany({ where: { orderId: order.id, status: 'SUCCESS' }, data: { status: 'REFUNDED' } });
     const items = await tx.orderItem.findMany({ where: { orderId: order.id } });
     if (order.franchiseId) await franchiseReturnStockIn(tx, { id: order.id, franchiseId: order.franchiseId, orderNo: order.orderNo }, items, actorId);
@@ -206,4 +221,17 @@ export async function requestReturn(orderId: string, memberId: string, reason: s
   const open = await prisma.returnRequest.findFirst({ where: { orderId, status: 'REQUESTED' } });
   if (open) throw badRequest('A return request is already open for this order');
   return prisma.returnRequest.create({ data: { orderId, reason } });
+}
+
+/** Pay the member's own unpaid order from their BILLING wallet — debit + invoice + BV in ONE transaction. */
+export async function payFromBilling(orderId: string, memberId: string) {
+  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!order || order.memberId !== memberId) throw notFound('Order');
+  if (order.status === 'CANCELLED') throw badRequest(`Order ${order.orderNo} is cancelled and cannot be paid. Place a new order.`);
+  if (order.status !== 'PENDING_PAYMENT') throw badRequest(`Order ${order.orderNo} is already paid`);
+  const paid = await markOrderPaid(order.id, BILLING_GATEWAY, `BILLING-${order.id}`, memberId, {
+    inTx: (tx, o) => debitBilling(tx, o.memberId, o.grandTotal, 'ORDER_PAY', o.id, `Paid order ${o.orderNo} from the Billing wallet`),
+  });
+  if (!paid?.payments.some((p) => p.gateway === BILLING_GATEWAY && p.status === 'SUCCESS')) throw badRequest(`Order ${order.orderNo} was just paid or changed — refresh the page`);
+  return paid;
 }

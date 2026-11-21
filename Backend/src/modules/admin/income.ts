@@ -12,7 +12,7 @@ import { badRequest, notFound } from '../../lib/http';
  */
 export const income = createModule('/admin/income', 'Admin · Distributor income');
 
-const IncomeType = z.enum(['PAIR_MATCHING', 'RANK_BONUS', 'SPECIAL_BONUS', 'RETAIL_PROFIT', 'LEADERSHIP', 'ROYALTY', 'LEVEL_REWARD', 'AUTOPOOL', 'ADJUSTMENT']);
+const IncomeType = z.enum(['PAIR_MATCHING', 'RANK_BONUS', 'SPECIAL_BONUS', 'RETAIL_PROFIT', 'LEADERSHIP', 'ROYALTY', 'LEVEL_REWARD', 'AUTOPOOL']); // ADJUSTMENT is not income any more (admin credits go to the Billing wallet)
 const DAY = 86_400_000;
 
 const Filters = z.object({
@@ -54,15 +54,11 @@ income.get('/', {
       : Prisma.empty;
     const order =
       query.sort === 'recent' ? Prisma.sql`inc.last_at DESC, inc.total DESC` : query.sort === 'name' ? Prisma.sql`m."fullName" ASC` : Prisma.sql`inc.total DESC, m."distributorCode" ASC`;
-    // income = posted closing lines + approved admin wallet adjustments (credit +, debit −) as ADJUSTMENT
+    // income = posted closing lines only. Admin wallet adjustments go to the BILLING wallet and are not income.
     const srcSql = Prisma.sql`
       SELECT l."memberId", l."incomeType"::text AS "incomeType", l."amount", l."pairs", l."flushed", c."periodStart" AS at
       FROM "ClosingLine" l JOIN "Closing" c ON c."id" = l."closingId"
-      WHERE c."status" = 'POSTED' AND c."periodStart" >= ${start} AND c."periodStart" < ${end}
-      UNION ALL
-      SELECT t."memberId", 'ADJUSTMENT', CASE WHEN t."type" = 'CREDIT' THEN t."amount" ELSE -t."amount" END, 0, 0, t."createdAt"
-      FROM "WalletTxn" t
-      WHERE t."refType" = 'ADJUSTMENT' AND t."createdAt" >= ${start} AND t."createdAt" < ${end}`;
+      WHERE c."status" = 'POSTED' AND c."periodStart" >= ${start} AND c."periodStart" < ${end}`;
     const csv = query.format === 'csv';
     const limit = csv ? 100_000 : query.pageSize;
     const offset = csv ? 0 : (query.page - 1) * query.pageSize;
@@ -216,17 +212,7 @@ income.get('/:memberId', {
       prisma.closingLine.groupBy({ by: ['incomeType'], where, _sum: { amount: true, pairs: true, flushed: true }, _count: true }),
       prisma.withdrawal.findMany({ where: { memberId: member.id }, orderBy: { createdAt: 'desc' }, take: 20 }),
     ]);
-    // approved admin wallet adjustments in the same period count as ADJUSTMENT income (credit +, debit −)
-    const adjTxns = !query.type || query.type === 'ADJUSTMENT'
-      ? await prisma.walletTxn.findMany({ where: { memberId: member.id, refType: 'ADJUSTMENT', createdAt: { gte: start, lt: end } }, orderBy: { createdAt: 'desc' } })
-      : [];
-    const adjNet = adjTxns.reduce((a, t) => a + (t.type === 'CREDIT' ? 1 : -1) * num(t.amount), 0);
     const types = byType.map((t) => ({ type: t.incomeType as string, amount: num(t._sum.amount), pairs: num(t._sum.pairs), flushed: num(t._sum.flushed), lines: t._count }));
-    if (adjTxns.length) {
-      const i = types.findIndex((t) => t.type === 'ADJUSTMENT');
-      if (i >= 0) types[i] = { ...types[i], amount: types[i].amount + adjNet, lines: types[i].lines + adjTxns.length };
-      else types.push({ type: 'ADJUSTMENT', amount: adjNet, pairs: 0, flushed: 0, lines: adjTxns.length });
-    }
     return {
       member: {
         id: member.id, code: member.distributorCode, name: member.fullName, mobile: member.user.mobile, email: member.user.email,
@@ -241,7 +227,6 @@ income.get('/:memberId', {
       },
       lines: { items: lines, total, page: query.page, pageSize: query.pageSize },
       withdrawals,
-      adjustments: adjTxns.map((t) => ({ id: t.id, type: t.type, amount: num(t.amount), note: t.note, at: t.createdAt, requestId: t.refId })),
     };
   },
 });

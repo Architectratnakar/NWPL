@@ -6,7 +6,9 @@ export interface PlanSettings {
   capOverflow: 'FLUSH' | 'CARRY';
   specialBonus: { amount: number; fromRankId: number };
   deductions: { tdsPercent: number | null; adminChargePercent: number };
-  withdrawal: { minAmount: number; allowedDays: string[]; enforceDays: boolean };
+  withdrawal: { minAmount: number; maxAmount: number; allowedDays: string[]; enforceDays: boolean };
+  /** "Add fund": the company account members pay into (shown on the member's Add Fund page) */
+  fund: { companyAccount: FundCompanyAccount };
   placement: { mode: string };
   coolingOffDays: number;
   payoutAlertPercent: number;
@@ -14,6 +16,15 @@ export interface PlanSettings {
   features: Record<string, boolean>;
   autopool: AutopoolSettings;
   [k: string]: unknown;
+}
+
+export interface FundCompanyAccount {
+  accountName: string;
+  bankName: string;
+  accountNumber: string;
+  ifsc: string;
+  upiId: string;
+  note: string;
 }
 
 export interface AutopoolLevel {
@@ -53,7 +64,8 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   capOverflow: 'FLUSH',
   specialBonus: { amount: 200000, fromRankId: 8 },
   deductions: { tdsPercent: null, adminChargePercent: 0 },
-  withdrawal: { minAmount: 500, allowedDays: ['MON', 'THU'], enforceDays: false },
+  withdrawal: { minAmount: 500, maxAmount: 50000, allowedDays: ['MON', 'THU'], enforceDays: false },
+  fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
   placement: { mode: 'SPONSOR_CHOOSES_SIDE_EXTREME' },
   coolingOffDays: 30,
   payoutAlertPercent: 50,
@@ -82,6 +94,7 @@ export async function getSettings(): Promise<{ version: number; values: PlanSett
       caps: { ...DEFAULT_SETTINGS.caps, ...v.caps },
       deductions: { ...DEFAULT_SETTINGS.deductions, ...v.deductions },
       withdrawal: { ...DEFAULT_SETTINGS.withdrawal, ...v.withdrawal },
+      fund: { ...DEFAULT_SETTINGS.fund, ...v.fund, companyAccount: { ...DEFAULT_SETTINGS.fund.companyAccount, ...v.fund?.companyAccount } },
       specialBonus: { ...DEFAULT_SETTINGS.specialBonus, ...v.specialBonus },
       features: { ...DEFAULT_SETTINGS.features, ...v.features },
       autopool: {

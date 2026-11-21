@@ -28,6 +28,10 @@ export function Settings() {
     const val = path.split('.').reduce((o: any, k) => o?.[k], v);
     return <Field label={label} hint={hint}><Input type="number" value={val ?? ''} onChange={(e) => set(path, e.target.value === '' ? null : Number(e.target.value))} disabled={!hasRole('ADMIN_SUPER')} /></Field>;
   };
+  const txtIn = (path: string, label: string, hint?: string) => {
+    const val = path.split('.').reduce((o: any, k) => o?.[k], v);
+    return <Field label={label} hint={hint}><Input value={val ?? ''} onChange={(e) => set(path, e.target.value)} disabled={!hasRole('ADMIN_SUPER')} /></Field>;
+  };
   return (
     <div>
       <PageHeader icon={<Settings2 className="h-5 w-5" />} title="Plan settings" subtitle={`Every number the commission engine uses. Current version: v${cur.version}. Saving creates a new version — old ones are kept.`}
@@ -45,9 +49,18 @@ export function Settings() {
           <Card title="Payouts & deductions">
             <div className="grid gap-4 sm:grid-cols-2">
               {numIn('deductions.tdsPercent', 'TDS %', 'Confirm the rate with your CA')}{numIn('deductions.adminChargePercent', 'Admin charge %')}
-              {numIn('withdrawal.minAmount', 'Minimum withdrawal (₹)')}{numIn('payoutAlertPercent', 'Alert when payout > % of sales')}
+              {numIn('withdrawal.minAmount', 'Minimum withdrawal (₹)')}{numIn('withdrawal.maxAmount', 'Maximum per withdrawal (₹)')}
+              {numIn('payoutAlertPercent', 'Alert when payout > % of sales')}
               <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.withdrawal.enforceDays} onChange={(e) => set('withdrawal.enforceDays', e.target.checked)} /> Allow withdrawals only on: {v.withdrawal.allowedDays.join(', ')}</label>
               <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.makerChecker} onChange={(e) => set('makerChecker', e.target.checked)} /> Maker-checker: closings and wallet adjustments must be approved by a different admin (off = Super Admin can approve own / “Credit now”)</label>
+            </div>
+          </Card>
+          <Card title="Add fund · company account (shown to members)">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {txtIn('fund.companyAccount.accountName', 'Account name')}{txtIn('fund.companyAccount.bankName', 'Bank name')}
+              {txtIn('fund.companyAccount.accountNumber', 'Account number')}{txtIn('fund.companyAccount.ifsc', 'IFSC')}
+              {txtIn('fund.companyAccount.upiId', 'UPI ID', 'e.g. navarth@sbi')}{txtIn('fund.companyAccount.note', 'Note for members', 'e.g. Write your distributor ID in the remarks')}
+              <p className="text-xs text-slate-500 sm:col-span-2">Added funds go to the member's Billing wallet after Finance verifies and the Super Admin approves. Billing money can only pay orders and can never be withdrawn.</p>
             </div>
           </Card>
           <Card title="Bonuses & compliance">

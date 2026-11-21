@@ -92,11 +92,31 @@ enum WalletTxnType {
   CREDIT
   DEBIT
 }
+/// Which balance a ledger entry moved: INCOME (withdrawable) or BILLING (orders only, never withdrawable)
+enum WalletKind {
+  INCOME
+  BILLING
+}
+enum FundMethod {
+  UPI
+  NEFT
+  IMPS
+  RTGS
+  CASH_DEPOSIT
+}
+enum FundRequestStatus {
+  SUBMITTED
+  FINANCE_VERIFIED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
 enum WithdrawalStatus {
   REQUESTED
   APPROVED
   PAID
   REJECTED
+  CANCELLED
 }
 enum TicketStatus {
   OPEN
@@ -469,10 +489,12 @@ model MemberRank {
 model Wallet {
   memberId  String      @id
   member    Member      @relation(fields: [memberId], references: [id])
-  balance   Decimal     @default(0) @db.Decimal(16, 2)
+  balance   Decimal     @default(0) @db.Decimal(16, 2)   // INCOME wallet — closing income, can be withdrawn
+  billingBalance Decimal @default(0) @db.Decimal(14, 2)   // BILLING wallet — admin credits + added funds, orders only, never withdrawn
   onHold    Boolean     @default(false)
   txns      WalletTxn[]
   withdrawals Withdrawal[]
+  fundRequests FundRequest[]
 }
 
 model WalletTxn {
@@ -480,6 +502,7 @@ model WalletTxn {
   memberId     String
   wallet       Wallet        @relation(fields: [memberId], references: [memberId])
   type         WalletTxnType
+  kind         WalletKind    @default(INCOME) @map("wallet")   // INCOME or BILLING — which balance this entry moved
   incomeType   IncomeType?
   amount       Decimal       @db.Decimal(14, 2)
   balanceAfter Decimal       @db.Decimal(16, 2)
@@ -502,10 +525,39 @@ model Withdrawal {
   status      WithdrawalStatus @default(REQUESTED)
   utr         String?
   approvedBy  String?
+  paidBy      String?
+  rejectReason String?
   createdAt   DateTime         @default(now())
   paidAt      DateTime?
   @@index([memberId])
   @@index([status])
+}
+
+/// "Add fund": a member paid the company and asks for the money in their BILLING wallet.
+/// Finance verifies the bank credit (step 1), the Super Admin approves (step 2).
+model FundRequest {
+  id           String            @id @default(cuid())
+  memberId     String
+  wallet       Wallet            @relation(fields: [memberId], references: [memberId])
+  amount       Decimal           @db.Decimal(14, 2)
+  method       FundMethod
+  utr          String            @unique
+  paidOn       DateTime          @db.Date
+  proofFileKey String
+  note         String?
+  status       FundRequestStatus @default(SUBMITTED)
+  financeBy    String?
+  financeAt    DateTime?
+  approvedBy   String?
+  approvedAt   DateTime?
+  rejectReason String?
+  rejectedBy   String?
+  receiptNo    String?           @unique
+  walletTxnId  String?           @unique
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  @@index([memberId])
+  @@index([status, createdAt])
 }
 
 // ---------- SETTINGS, SUPPORT, AUDIT ----------

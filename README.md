@@ -159,10 +159,53 @@ Credit (add) or debit (take) money in a distributor's wallet by hand, with two p
 - **Only one admin?** With maker-checker **on** (the default), a request stays **Pending** until a *different* Super Admin or Finance admin approves it, and the money is not in the wallet until then. Either add a Finance admin under *Staff Users*, or switch maker-checker **off** in *Plan settings*. With it off, the Super Admin gets **Credit now / Debit now**, which approves in the same click, and can approve requests that are already waiting.
 - The distributor sees the entry as **Admin credit / Admin debit** with the reason, and can open the note from **Wallet**.
 - A credit is allowed while the wallet is on hold; withdrawals stay blocked. Blocked or terminated distributors cannot get adjustments.
-- TDS and admin charge are still deducted at withdrawal. Income reports show approved adjustments as **ADJUSTMENT** (credits minus debits).
+- **Credits go to the Billing wallet** (orders only, can't be withdrawn). A debit takes from the Billing wallet by default, or from the Income wallet to correct income that was paid by mistake. Adjustments are **not income**: no TDS, and they don't appear in income reports.
 - Mistakes are corrected with an opposite adjustment. Ledger rows are never edited or deleted.
 - Every request, approval and rejection is in the audit log with the balance before and after. The list downloads as CSV.
 - No database change: it uses the existing `PendingAction`, `WalletTxn` and `Counter` tables.
+
+### Two wallets: Income and Billing
+
+| Wallet | What goes in | What it can do |
+|---|---|---|
+| **Income wallet** (`Wallet.balance`) | Closing income | Can be **withdrawn** to the verified bank account (TDS + admin charge deducted) |
+| **Billing wallet** (`Wallet.billingBalance`) | Admin wallet credits and **Add fund** money | Can **only pay the member's own orders**. Never withdrawn, transferred or counted as income |
+
+Each ledger entry records which wallet it moved (`WalletTxn.wallet`: INCOME / BILLING).
+
+### Add fund (member → **Add Fund**, admin → **Fund Requests**)
+
+1. The member pays the company account shown on the page (set it in **Plan settings → Add fund**). They then submit the amount (₹100 – ₹2,00,000), method, UTR, payment date (within 30 days) and a proof screenshot or PDF (max 5 MB). They can have at most 3 open requests, and can cancel a request while it is still waiting for Finance.
+2. **Step 1:** Finance checks that the money reached the bank, then **Verifies** or **Rejects** it (a reason is required).
+3. **Step 2:** the **Super Admin** **Approves** or **Rejects** it. Approving adds the money to the Billing wallet in one transaction and issues a numbered **Fund Receipt** (`FR/2026-27/000001`). The same person can't do both steps while maker-checker is on; with it off, the Super Admin can **Verify & approve** in one click.
+4. Each UTR can be used only once. A request can never be added twice.
+
+**Paying with it:** the pay screen has **Pay from Billing wallet**. If such an order is returned, the refund goes back to the Billing wallet.
+
+### Withdrawals (Income wallet only)
+
+- **Member:** the Wallet page shows both wallets. Before submitting, the member sees a preview of TDS, admin charge, net amount and bank. The system checks:
+  - KYC is approved and the bank account is **verified**;
+  - the amount is between the minimum and **maximum** (Plan settings), has at most 2 decimals and isn't more than the Income wallet;
+  - there is only one open request at a time.
+- **Cancel:** the member can **cancel** a new request; the money goes back at once. Paid withdrawals have a printable **payout slip**.
+- **Admin:**
+  - Rejecting needs a reason, which the member sees.
+  - With maker-checker on, the admin who approved can't also mark it paid.
+  - The UTR is checked (6–30 letters or digits, never used twice).
+  - The list has filters for status, IST dates and distributor, with totals and a CSV.
+
+### One-time move of earlier admin credits
+
+Admin credits given before this update are still in the **Income wallet**. Move them to the Billing wallet once:
+
+```bash
+cd Backend
+npx tsx scripts/move-adjustments-to-billing.ts --dry-run   # shows the list, changes nothing
+npx tsx scripts/move-adjustments-to-billing.ts             # moves for real (safe to run again: second run moves nothing)
+```
+
+It moves `min(credits − debits, current income balance)` per distributor, with two ledger entries and an audit row each, and prints a CSV of what moved.
 
 ### Cancelling and deleting orders
 

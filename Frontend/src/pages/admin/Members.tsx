@@ -148,7 +148,8 @@ export function MemberDetail() {
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Left BV / IDs" value={bv(m.volume?.totalLeftBv)} sub={`${m.volume?.totalLeftCount} IDs · carry ${m.volume?.carryLeftFull + m.volume?.carryLeftBasic}`} />
         <StatCard label="Right BV / IDs" value={bv(m.volume?.totalRightBv)} sub={`${m.volume?.totalRightCount} IDs · carry ${m.volume?.carryRightFull + m.volume?.carryRightBasic}`} tone="plum" />
-        <StatCard label="Wallet" value={inr(m.wallet?.balance, 2)} tone="gold" sub={adj?.counts?.PENDING ? `${adj.counts.PENDING} adjustment(s) waiting for approval` : undefined} />
+        <StatCard label="Income wallet · withdrawable" value={inr(m.wallet?.balance, 2)} tone="gold"
+          sub={<>Billing wallet (orders only): <b>{inr(m.wallet?.billingBalance, 2)}</b>{adj?.counts?.PENDING ? ` · ${adj.counts.PENDING} adjustment(s) waiting` : ''}</>} />
         <StatCard label="Direct sponsors" value={m.directs} tone="blue" />
       </div>
       {isFinance && (adj?.items?.length ?? 0) > 0 && (
