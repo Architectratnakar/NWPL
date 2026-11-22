@@ -9,9 +9,44 @@ import { dateTime, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 
 /* ============ PLAN SETTINGS ============ */
+const floor2 = (n: number) => Math.floor(n * 100 + 1e-6) / 100;
+const rs = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+/** Daily royalty rules with a live worked example (the Ram example from the plan) */
+function RoyaltySettingsCard({ v, set, numIn, canEdit }: { v: any; set: (p: string, val: unknown) => void; numIn: (p: string, l: string, h?: string) => JSX.Element; canEdit: boolean }) {
+  const r = v.royalty ?? {};
+  const pct = Number(r.poolPercent ?? 0);
+  const pool = floor2(10000 * pct / 100);
+  const each = (n: number) => { const e = floor2(pool / n); return r.maxPerMemberPerDay ? Math.min(e, Number(r.maxPerMemberPerDay)) : e; };
+  const chk = (path: string, label: string) => (
+    <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!path.split('.').reduce((o: any, k) => o?.[k], v)} onChange={(e) => set(path, e.target.checked)} disabled={!canEdit} /> {label}</label>
+  );
+  return (
+    <Card title={<span className="flex items-center gap-2">Daily royalty {v.features.royaltyCto ? <Badge status="ACTIVE">On</Badge> : <Badge>Off</Badge>}</span>}
+      subtitle="A share of each day's company turnover, split equally among distributors who sponsored the minimum direct IDs">
+      <div className="mb-4 rounded-xl bg-gold-50 p-3 text-sm text-slate-800">
+        <b>Example:</b> turnover {rs(10000)} × {pct}% = pool <b>{rs(pool)}</b> · 1 qualifier → <b>{rs(each(1))}</b> · 4 qualifiers → <b>{rs(each(4))}</b> each · 3 qualifiers → {rs(each(3))} each (paise rounded down)
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {numIn('royalty.poolPercent', 'Pool % of the day\'s turnover')}{numIn('royalty.minDirects', 'Direct IDs needed to qualify')}
+        <Field label="Turnover is counted on"><Select value={r.turnoverBase ?? 'TAXABLE'} onChange={(e) => set('royalty.turnoverBase', e.target.value)} disabled={!canEdit} options={[{ value: 'TAXABLE', label: 'Order value before GST' }, { value: 'GRAND_TOTAL', label: 'Order total incl. GST' }, { value: 'BV', label: 'Business volume (BV)' }]} /></Field>
+        {numIn('royalty.maxPerMemberPerDay', 'Limit per distributor per day (₹)', 'Leave empty for no limit')}
+        <Field label="Start paying from (IST day)" hint="Filled in automatically the day you switch it on"><Input type="date" value={r.startDate ?? ''} onChange={(e) => set('royalty.startDate', e.target.value || null)} disabled={!canEdit} /></Field>
+        <div />
+        {chk('royalty.directsMustBeActive', 'Only active (activated) direct IDs count')}
+        {chk('royalty.memberMustBeActive', 'The distributor must be active to be paid')}
+        {chk('royalty.excludeCompanyId', 'Leave out the Company ID')}
+        {chk('royalty.excludeBillingWalletOrders', 'Leave out orders paid from the Billing wallet')}
+        {chk('royalty.carryForwardUnpaid', 'If nobody qualifies (or a limit applies), carry the unpaid pool to the next day (off = the company keeps it)')}
+        <p className="text-xs text-slate-500 sm:col-span-2">Each IST day is worked out once, in the first closing that ends after that day's midnight — even with 3 closings a day it is paid once, and today is never paid early. Royalty goes to the Income wallet when the closing is posted; TDS and admin charge are taken at withdrawal like other income. Switch it on under Optional income modules.</p>
+      </div>
+    </Card>
+  );
+}
+
 const FEATURES: [string, string, boolean][] = [
   ['retailProfitReport', 'Retail profit report', false], ['leadershipBonus', 'Leadership bonus', false], ['levelReward', 'Level reward', false],
-  ['royaltyCto', 'Royalty 5% of company turnover', false], ['jeevanSuraksha', 'Jeevan Suraksha (life cover)', false],
+  ['royaltyCto', 'Daily royalty (share of company turnover)', false], ['jeevanSuraksha', 'Jeevan Suraksha (life cover)', false],
   ['autopool', 'Autopool (non-working income)', true], ['directReturnViaCto', '₹7,500 return after 2 directs', true],
 ];
 export function Settings() {
@@ -69,6 +104,7 @@ export function Settings() {
               {numIn('coolingOffDays', 'Return / cooling-off period (days)', 'Confirm with your legal advisor')}
             </div>
           </Card>
+          <RoyaltySettingsCard v={v} set={set} numIn={numIn} canEdit={hasRole('ADMIN_SUPER')} />
           <Card title="Optional income modules">
             <Callout tone="warn" title="Legal review first">Recruitment-linked or non-working income (autopool, return after 2 directs) can be treated as a money-circulation scheme under the Direct Selling Rules, 2021. Keep them OFF until a lawyer approves.</Callout>
             <div className="mt-4 space-y-2">
@@ -78,7 +114,7 @@ export function Settings() {
                   <input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.features[k]} onChange={(e) => set(`features.${k}`, e.target.checked)} disabled={!hasRole('ADMIN_SUPER')} />
                 </label>
               ))}
-              <p className="text-xs text-slate-500">These switches are stored now; the calculation for each module is added once its rules are signed off.</p>
+              <p className="text-xs text-slate-500">Daily royalty and autopool are calculated in the closing. The other switches are stored now; their calculation is added once their rules are signed off.</p>
             </div>
           </Card>
         </div>

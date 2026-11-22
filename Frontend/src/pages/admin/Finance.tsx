@@ -75,6 +75,22 @@ export function ClosingDetail() {
         <StatCard label="Payout % of sales" value={`${ratio.toFixed(1)}%`} tone={ratio > 50 ? 'red' : 'plum'} />
         <StatCard label="Lines" value={data.byType.reduce((a: number, t: any) => a + t._count, 0)} sub={data.byType.map((t: any) => `${titleCase(t.incomeType)} ${t._count}`).join(' · ')} tone="blue" />
       </div>
+      {(data.royaltyDays?.length ?? 0) > 0 && (
+        <Card title="Daily royalty in this closing" subtitle="Each IST day is paid once, in the first closing after that day's midnight" noPad className="mb-6">
+          <DataTable rows={data.royaltyDays} columns={[
+            { key: 'day', header: 'Day', render: (r: any) => <b>{date(r.day)}</b> },
+            { key: 'turnover', header: 'Turnover', align: 'right', render: (r: any) => inr(r.turnover, 2) },
+            { key: 'pool', header: 'Pool', align: 'right', render: (r: any) => <span>{inr(r.pool, 2)}<span className="block text-[11px] text-slate-500">{r.settings?.poolPercent}%{Number(r.carryIn) > 0 ? ` + ${inr(r.carryIn, 2)} carried` : ''}</span></span> },
+            { key: 'qualifiers', header: 'Qualified', align: 'right', render: (r: any) => r.qualifiers },
+            { key: 'paidEach', header: 'Each', align: 'right', render: (r: any) => <b>{inr(r.paidEach, 2)}</b> },
+            { key: 'totalPaid', header: 'Total', align: 'right', render: (r: any) => inr(r.totalPaid, 2) },
+            { key: 'unpaid', header: 'Not paid out', align: 'right', render: (r: any) => {
+              const kept = Number(r.unpaidCap) + Number(r.unpaidRounding) + Number(r.unpaidNoQualifiers);
+              return <span className="text-xs">{kept ? inr(kept, 2) : '—'}{r.qualifiers === 0 ? ' (nobody qualified)' : ''}{Number(r.carryOut) > 0 ? ` · ${inr(r.carryOut, 2)} → next day` : ''}</span>;
+            } },
+          ]} />
+        </Card>
+      )}
       <Tabs value={type} onChange={(v) => { setType(v); setPage(1); }} tabs={[{ value: '', label: 'All lines' }, ...data.byType.map((t: any) => ({ value: t.incomeType, label: `${titleCase(t.incomeType)} · ${compactInr(t._sum.amount)}` }))]} />
       <Card noPad>
         <DataTable rows={data.lines.items} onRowClick={setLine} empty="No income in this period" columns={[

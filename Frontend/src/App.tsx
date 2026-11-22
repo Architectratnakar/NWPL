@@ -43,6 +43,7 @@ const Audit = lazy(() => import('@/pages/admin/System').then((m) => ({ default: 
 const AdminIncome = lazy(() => import('@/pages/admin/Income'));
 const WalletAdjustments = lazy(() => import('@/pages/admin/WalletAdjustments'));
 const FundRequests = lazy(() => import('@/pages/admin/FundRequests'));
+const AdminRoyalty = lazy(() => import('@/pages/admin/Royalty'));
 const AddFund = lazy(() => import('@/pages/member/AddFund'));
 const AdminAutopool = lazy(() => import('@/pages/admin/Autopool'));
 const FranchiseList = lazy(() => import('@/pages/admin/Franchises').then((m) => ({ default: m.FranchiseList })));
@@ -68,6 +69,12 @@ function Guard({ area, children }: { area: 'member' | 'admin' | 'franchise'; chi
 function SuperOnly({ children }: { children: ReactNode }) {
   const { hasRole } = useAuth();
   return hasRole('ADMIN_SUPER') ? <>{children}</> : <Navigate to="/admin" replace />;
+}
+
+/** Super Admin, Finance, Ops and Compliance (report readers) */
+function ReportsOnly({ children }: { children: ReactNode }) {
+  const { hasRole } = useAuth();
+  return hasRole('ADMIN_SUPER', 'ADMIN_FINANCE', 'ADMIN_OPS', 'COMPLIANCE') ? <>{children}</> : <Navigate to="/admin" replace />;
 }
 
 /** Super Admin + Finance admin only */
@@ -138,6 +145,7 @@ export default function App() {
         <Route path="withdrawals" element={<S><Withdrawals /></S>} />
         <Route path="wallet-adjustments" element={<FinanceOnly><S><WalletAdjustments /></S></FinanceOnly>} />
         <Route path="fund-requests" element={<FinanceOnly><S><FundRequests /></S></FinanceOnly>} />
+        <Route path="royalty" element={<ReportsOnly><S><AdminRoyalty /></S></ReportsOnly>} />
         <Route path="ranks" element={<S><RanksAdmin /></S>} />
         <Route path="reports" element={<S><Reports /></S>} />
         <Route path="settings" element={<S><Settings /></S>} />

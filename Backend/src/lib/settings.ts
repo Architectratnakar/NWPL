@@ -7,6 +7,8 @@ export interface PlanSettings {
   specialBonus: { amount: number; fromRankId: number };
   deductions: { tdsPercent: number | null; adminChargePercent: number };
   withdrawal: { minAmount: number; maxAmount: number; allowedDays: string[]; enforceDays: boolean };
+  /** Daily royalty: poolPercent % of each IST day's turnover shared equally among distributors with minDirects directs */
+  royalty: RoyaltySettings;
   /** "Add fund": the company account members pay into (shown on the member's Add Fund page) */
   fund: { companyAccount: FundCompanyAccount };
   placement: { mode: string };
@@ -17,6 +19,33 @@ export interface PlanSettings {
   autopool: AutopoolSettings;
   [k: string]: unknown;
 }
+
+export interface RoyaltySettings {
+  poolPercent: number;
+  minDirects: number;
+  directsMustBeActive: boolean;
+  memberMustBeActive: boolean;
+  excludeCompanyId: boolean;
+  turnoverBase: 'TAXABLE' | 'GRAND_TOTAL' | 'BV';
+  excludeBillingWalletOrders: boolean;
+  maxPerMemberPerDay: number | null;
+  carryForwardUnpaid: boolean;
+  /** IST date 'YYYY-MM-DD' of the first day that can be paid. Set automatically when the switch is turned on. */
+  startDate: string | null;
+}
+
+export const DEFAULT_ROYALTY: RoyaltySettings = {
+  poolPercent: 10,
+  minDirects: 2,
+  directsMustBeActive: true,
+  memberMustBeActive: true,
+  excludeCompanyId: true,
+  turnoverBase: 'TAXABLE',
+  excludeBillingWalletOrders: false,
+  maxPerMemberPerDay: null,
+  carryForwardUnpaid: false,
+  startDate: null,
+};
 
 export interface FundCompanyAccount {
   accountName: string;
@@ -63,7 +92,9 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   caps: { day: 30, week: 210, month: 840 },
   capOverflow: 'FLUSH',
   specialBonus: { amount: 200000, fromRankId: 8 },
-  deductions: { tdsPercent: null, adminChargePercent: 0 },
+  // from the Terms & Conditions slide: TDS 2%, admin charges 3% (confirm the TDS rate with your CA)
+  deductions: { tdsPercent: 2, adminChargePercent: 3 },
+  royalty: DEFAULT_ROYALTY,
   withdrawal: { minAmount: 500, maxAmount: 50000, allowedDays: ['MON', 'THU'], enforceDays: false },
   fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
   placement: { mode: 'SPONSOR_CHOOSES_SIDE_EXTREME' },
@@ -73,7 +104,7 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   features: {
     retailProfitReport: true,
     leadershipBonus: false,
-    royaltyCto: false,
+    royaltyCto: false, // = "Daily royalty" on/off
     levelReward: false,
     jeevanSuraksha: false,
     autopool: false,
@@ -94,6 +125,7 @@ export async function getSettings(): Promise<{ version: number; values: PlanSett
       caps: { ...DEFAULT_SETTINGS.caps, ...v.caps },
       deductions: { ...DEFAULT_SETTINGS.deductions, ...v.deductions },
       withdrawal: { ...DEFAULT_SETTINGS.withdrawal, ...v.withdrawal },
+      royalty: { ...DEFAULT_ROYALTY, ...v.royalty },
       fund: { ...DEFAULT_SETTINGS.fund, ...v.fund, companyAccount: { ...DEFAULT_SETTINGS.fund.companyAccount, ...v.fund?.companyAccount } },
       specialBonus: { ...DEFAULT_SETTINGS.specialBonus, ...v.specialBonus },
       features: { ...DEFAULT_SETTINGS.features, ...v.features },

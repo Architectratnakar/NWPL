@@ -59,7 +59,10 @@ closings.get('/:id', {
       prisma.closingLine.count({ where }),
       prisma.closingLine.groupBy({ by: ['incomeType'], where: { closingId: c.id }, _sum: { amount: true, pairs: true, flushed: true }, _count: true }),
     ]);
-    return { closing: c, byType, lines: { items: lines, total, page: query.page, pageSize: query.pageSize } };
+    // daily royalty days this closing pays (one summary per IST day)
+    const royaltyDays = (await prisma.pendingAction.findMany({ where: { action: 'ROYALTY_DAY', entityId: c.id }, select: { payload: true } }))
+      .map((r) => r.payload).sort((a, b) => String((a as { day: string }).day).localeCompare(String((b as { day: string }).day)));
+    return { closing: c, byType, royaltyDays, lines: { items: lines, total, page: query.page, pageSize: query.pageSize } };
   },
 });
 
@@ -213,7 +216,11 @@ settings.post('/', {
   access: ROLES.SUPER,
   body: z.object({ values: z.record(z.any()), effectiveFrom: z.coerce.date().optional() }),
   handler: async ({ body, user, req }) => {
-    const merged = { ...DEFAULT_SETTINGS, ...(body.values as object) };
+    const merged = { ...DEFAULT_SETTINGS, ...(body.values as object) } as typeof DEFAULT_SETTINGS;
+    // Daily royalty: when it is switched on without a start date, start from today (IST) so old days are never paid by surprise
+    if (merged.features?.royaltyCto && !merged.royalty?.startDate) {
+      merged.royalty = { ...DEFAULT_SETTINGS.royalty, ...merged.royalty, startDate: new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10) };
+    }
     const last = await prisma.planSetting.findFirst({ orderBy: { version: 'desc' } });
     const row = await prisma.planSetting.create({
       data: { version: (last?.version ?? 0) + 1, values: merged as Prisma.InputJsonValue, effectiveFrom: body.effectiveFrom ?? new Date(), createdBy: user.id },

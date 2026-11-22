@@ -6,6 +6,7 @@ import { creditWallet } from '../services/wallet';
 import { propagatePending } from './bv';
 import { capRemaining, matchPairs, type Carry } from './pair';
 import { autopoolClosingLines } from './autopool';
+import { ROYALTY_DAY, royaltyClosingLines } from './royalty';
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 
@@ -117,6 +118,17 @@ export async function runClosing(periodStart: Date, periodEnd: Date, runBy: stri
     // ---- 3. autopool (only when switched on in plan settings) ----
     if (s.features.autopool) lines.push(...(await autopoolClosingLines(closing.id, periodEnd, s.autopool)));
 
+    // ---- 4. daily royalty (only when switched on): once per IST day, in the first closing after that day's midnight ----
+    if (s.features.royaltyCto) {
+      const r = await royaltyClosingLines(closing.id, periodEnd, s.royalty);
+      lines.push(...r.lines);
+      if (r.summaries.length) {
+        await prisma.pendingAction.createMany({
+          data: r.summaries.map((d) => ({ action: ROYALTY_DAY, entity: 'Closing', entityId: closing.id, requestedBy: runBy, payload: d as unknown as Prisma.InputJsonValue })),
+        });
+      }
+    }
+
     if (lines.length) await prisma.closingLine.createMany({ data: lines });
 
     const turnover = await prisma.order.aggregate({
@@ -129,6 +141,7 @@ export async function runClosing(periodStart: Date, periodEnd: Date, runBy: stri
       data: { status: 'PREVIEWED', totalPayout, turnover: turnover._sum.grandTotal ?? 0 },
     });
   } catch (e) {
+    await prisma.pendingAction.deleteMany({ where: { action: ROYALTY_DAY, entityId: closing.id } });
     await prisma.closingLine.deleteMany({ where: { closingId: closing.id } });
     await prisma.closing.delete({ where: { id: closing.id } });
     throw e;
@@ -195,6 +208,7 @@ export async function postClosing(id: string) {
         }
         await creditWallet(tx, l.memberId, l.amount, 'CLOSING_LINE', l.id, l.incomeType as IncomeType, `Closing ${periodKeys(c.periodStart).dayKey}`);
       }
+      await tx.pendingAction.updateMany({ where: { action: ROYALTY_DAY, entityId: id }, data: { status: 'APPROVED', decidedAt: new Date() } });
       await tx.closing.update({ where: { id }, data: { status: 'POSTED', postedAt: new Date() } });
     },
     { timeout: 120_000 },
@@ -206,6 +220,11 @@ export async function deleteClosing(id: string) {
   const c = await prisma.closing.findUnique({ where: { id } });
   if (!c) throw notFound('Closing');
   if (c.status === 'POSTED') throw badRequest('A posted closing cannot be deleted');
-  await prisma.$transaction([prisma.closingLine.deleteMany({ where: { closingId: id } }), prisma.closing.delete({ where: { id } })]);
+  // deleting frees its royalty days again
+  await prisma.$transaction([
+    prisma.pendingAction.deleteMany({ where: { action: ROYALTY_DAY, entityId: id } }),
+    prisma.closingLine.deleteMany({ where: { closingId: id } }),
+    prisma.closing.delete({ where: { id } }),
+  ]);
   return { deleted: true };
 }

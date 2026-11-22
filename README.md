@@ -132,6 +132,16 @@ Notes:
 
 ## New in November 2026
 
+### Daily royalty (Plan settings → **Daily royalty**; Admin → Finance → **Daily royalty**)
+- Rule: every IST day, **10 % of the company's turnover** makes a pool. Every distributor who has sponsored **2 direct IDs** shares it **equally**. Example: Ram has 2 directs, turnover ₹10,000 → pool ₹1,000. Ram alone → ₹1,000; 4 qualifiers → ₹250 each. Paise are rounded down.
+- Switch: `features.royaltyCto` ("Daily royalty"), **OFF** by default. When you switch it on, the start date is set to today. Rules are in `settings.royalty`: pool %, directs needed, active directs only, member must be active, Company ID excluded, turnover base (before GST / incl. GST / BV), billing-wallet orders excluded, daily limit, carry unpaid forward, start date.
+- How it is paid: only through the normal closing, as `ROYALTY` lines into the **Income wallet** (maker-checker, ledger, TDS at withdrawal all apply). Each day is worked out once, in the first closing that ends after that day's IST midnight. Skipped days are paid one by one, today is never paid early, and with 3 closings a day it is still paid once. Deleting a preview closing frees its days.
+- Turnover of a day = orders paid that day, minus orders whose return was approved that day.
+- Screens: Plan settings card with a live example · closing detail "Daily royalty" section · admin **Daily royalty** report (Super Admin, Finance, Ops, Compliance) with day filters, distributor search, drill-down and CSV · distributor detail card (all staff) · member Income page card and "Daily royalty" tab · member dashboard tile "Today's royalty pool so far".
+- No database change: each paid day is kept as a `PendingAction` record (`ROYALTY_DAY`).
+- Engine: `Backend/src/engine/royalty.ts`, tests `royalty.test.ts`.
+- New installs now default to **TDS 2 %** and **admin charge 3 %**. Saved settings are not changed — set them in Plan settings.
+
 ### Autopool (Super Admin → Finance → **Autopool**)
 - One company-wide **4 × 4 matrix**, levels 1–9, filled in joining order ("non-working": placement does not depend on the sponsor). Position *p* has its children at 4(p−1)+2 … 4(p−1)+5, so level progress is plain arithmetic — fast at any size (`Backend/src/engine/autopool.ts`).
 - Plan from the "आटोपुल नॉनवर्किंग 1 से 9 तक" sheet: team 4, 16 … 2,62,144; income ₹400 … ₹2,62,14,400; repurchase condition 20 BV … 5,120 BV on the member's own ID. All numbers are editable in **Settings** (saved as a new plan-settings version).

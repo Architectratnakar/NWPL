@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowLeft, Eye, GitFork, IndianRupee, KeyRound, Pencil, 
 import { del, get, openAuthed, patch } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { Avatar, Badge, Button, Card, DataTable, Field, Input, KeyValue, Modal, PageHeader, PageLoader, Pagination, Select, StatCard, Textarea } from '@/components/ui';
+import { RoyaltyCard } from '@/components/Royalty';
 import { bv, date, dateTime, inr, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 import ResetPasswordModal, { type ResetTarget } from '@/components/ResetPasswordModal';
@@ -160,6 +161,7 @@ export function MemberDetail() {
           <AdjustmentTable rows={adj.items} canApproveOwn={!!adj.canApproveOwn} showMember={false} />
         </Card>
       )}
+      <div className="mb-6"><RoyaltyCard memberId={m.id} compact /></div>
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Profile">
           <KeyValue items={[

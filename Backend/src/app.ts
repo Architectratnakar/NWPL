@@ -29,6 +29,8 @@ import * as adminIncome from './modules/admin/income';
 import { walletAdjust } from './modules/admin/walletAdjust';
 import { funds } from './modules/funds';
 import { fundRequests } from './modules/admin/funds';
+import { royalty } from './modules/admin/royalty';
+import { royaltyMe } from './modules/royalty';
 import * as autopool from './modules/autopool';
 import * as franchise from './modules/franchise';
 
@@ -52,11 +54,11 @@ export function createApp() {
   });
 
   const modules = [
-    auth, publicApi, me, genealogy, kyc, catalog, orders, funds, finance, tickets,
+    auth, publicApi, me, genealogy, kyc, catalog, orders, funds, finance, royaltyMe, tickets,
     adminCore.dashboard, adminCore.users, adminCore.members, adminCore.kyc, adminCore.auditLog,
     adminCommerce.products, adminCommerce.packages, adminCommerce.ranks, adminCommerce.orders, adminCommerce.returns,
     adminMoney.closings, adminMoney.withdrawals, adminMoney.settings, adminMoney.reports, adminMoney.tickets,
-    adminIncome.income, walletAdjust, fundRequests,
+    adminIncome.income, walletAdjust, fundRequests, royalty,
     autopool.admin, autopool.member,
     franchise.admin, franchise.panel,
   ];

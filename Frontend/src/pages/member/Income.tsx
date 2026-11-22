@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { BarChart3, Info } from 'lucide-react';
 import { get } from '@/api/client';
 import { Badge, Card, DataTable, KeyValue, Modal, PageHeader, Pagination, StatCard, Tabs } from '@/components/ui';
+import { RoyaltyCard } from '@/components/Royalty';
 import { date, incomeExplain, incomeNote, inr, titleCase } from '@/lib/format';
 
 export default function Income() {
@@ -15,13 +16,14 @@ export default function Income() {
   return (
     <div>
       <PageHeader icon={<BarChart3 className="h-5 w-5" />} title="Income" subtitle="Every rupee with its calculation — from posted closings" />
+      <RoyaltyCard />
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Total earned" value={inr(total)} tone="green" />
         <StatCard label="Pair matching" value={inr(sum('PAIR_MATCHING')?.amount)} sub={`${sum('PAIR_MATCHING')?.pairs ?? 0} pairs paid`} tone="plum" />
         <StatCard label="Rank bonus" value={inr(sum('RANK_BONUS')?.amount)} tone="gold" />
         <StatCard label="Special bonus" value={inr(sum('SPECIAL_BONUS')?.amount)} sub="Women & divyang distributors" tone="blue" />
       </div>
-      <Tabs value={type} onChange={(v) => { setType(v); setPage(1); }} tabs={[{ value: '', label: 'All' }, { value: 'PAIR_MATCHING', label: 'Pair matching' }, { value: 'RANK_BONUS', label: 'Rank bonus' }, { value: 'SPECIAL_BONUS', label: 'Special bonus' }, { value: 'AUTOPOOL', label: 'Autopool' }]} />
+      <Tabs value={type} onChange={(v) => { setType(v); setPage(1); }} tabs={[{ value: '', label: 'All' }, { value: 'PAIR_MATCHING', label: 'Pair matching' }, { value: 'RANK_BONUS', label: 'Rank bonus' }, { value: 'SPECIAL_BONUS', label: 'Special bonus' }, { value: 'AUTOPOOL', label: 'Autopool' }, { value: 'ROYALTY', label: 'Daily royalty' }]} />
       <Card noPad>
         <DataTable loading={isLoading} rows={data?.items} onRowClick={setLine} empty="No income yet — income appears after the nightly closing is posted"
           columns={[

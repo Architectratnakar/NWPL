@@ -4,6 +4,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { ArrowRight, Award, BadgeCheck, Copy, GitFork, IndianRupee, Scale, Sparkles, Users, Wallet, Zap } from 'lucide-react';
 import { get } from '@/api/client';
 import { Avatar, Badge, Button, Callout, Card, PageLoader, Progress, StatCard, useToast } from '@/components/ui';
+import { RoyaltyTodayTile } from '@/components/Royalty';
 import { bv, date, inr, titleCase } from '@/lib/format';
 
 interface Dash {
@@ -82,6 +83,7 @@ export default function MemberDashboard() {
         <StatCard label="Pairs today" value={<>{d.volume.pairsToday}<span className="text-base font-semibold text-slate-400"> / {d.volume.dayCap}</span></>} sub="Daily cap · paid at the nightly closing" icon={<Scale className="h-5 w-5" />} tone="gold" />
         <StatCard label="Direct sponsors" value={d.directs} sub="People you introduced" icon={<Users className="h-5 w-5" />} tone="blue" onClick={() => nav('/app/team')} />
       </div>
+      <RoyaltyDashRow />
 
       <div className="grid gap-6 xl:grid-cols-3">
         {/* Income chart */}
@@ -187,4 +189,9 @@ function fillDays(rows: { date: string; amount: number }[], n: number) {
     out.push({ label: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }), amount: map.get(key) ?? 0 });
   }
   return out;
+}
+
+/** Daily royalty tile (only when the company has switched daily royalty on) */
+function RoyaltyDashRow() {
+  return <div className="grid gap-4 empty:hidden sm:grid-cols-2 xl:grid-cols-4"><RoyaltyTodayTile /></div>;
 }

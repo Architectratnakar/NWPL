@@ -14,7 +14,7 @@ const TYPES = [
   { value: 'SPECIAL_BONUS', label: 'Special bonus (women / divyang)' },
   { value: 'RETAIL_PROFIT', label: 'Retail profit' },
   { value: 'LEADERSHIP', label: 'Leadership bonus' },
-  { value: 'ROYALTY', label: 'Royalty' },
+  { value: 'ROYALTY', label: 'Daily royalty' },
   { value: 'LEVEL_REWARD', label: 'Level reward (LRB)' },
   { value: 'AUTOPOOL', label: 'Autopool' },
 ];
