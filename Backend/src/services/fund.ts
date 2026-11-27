@@ -189,15 +189,37 @@ async function nextReceiptNo(db: Prisma.TransactionClient) {
   return `FR/${fy}-${String((fy + 1) % 100).padStart(2, '0')}/${String(n).padStart(6, '0')}`;
 }
 
-/** Step 2 — Super Admin approves: money goes into the BILLING wallet (one transaction, never twice). */
+/**
+ * Who may decide step 2 of a FINANCE_VERIFIED request.
+ *  - Always two different people (maker-checker on), and the Super Admin must be one of them:
+ *    Finance verified → the Super Admin approves; the Super Admin verified → a Finance admin (or another Super Admin) approves.
+ *  - Maker-checker off: the Super Admin may also approve what they verified themselves.
+ */
+export async function step2Check(r: { financeBy: string | null }, user: Staff, makerChecker: boolean): Promise<string | null> {
+  if (!['ADMIN_FINANCE', 'ADMIN_SUPER'].includes(user.role)) return 'Only a Finance admin or the Super Admin can approve';
+  const verifier = r.financeBy ? await prisma.user.findUnique({ where: { id: r.financeBy }, select: { role: true } }) : null;
+  const verifiedBySuper = verifier?.role === 'ADMIN_SUPER';
+  if (r.financeBy === user.id) {
+    if (makerChecker) return 'You verified this payment in step 1. A different admin must give the final approval (maker-checker is on).';
+    return user.role === 'ADMIN_SUPER' ? null : 'You verified this payment in step 1. The Super Admin must give the final approval.';
+  }
+  if (user.role === 'ADMIN_SUPER') return null;
+  // a Finance admin can give step 2 only when the Super Admin did step 1
+  return verifiedBySuper ? null : 'A Finance admin verified this payment — the Super Admin must give the final approval';
+}
+
+/** Step 2 — the second admin approves: money goes into the BILLING wallet (one transaction, never twice). */
 export async function approveFund(id: string, user: Staff, req: Request) {
-  if (user.role !== 'ADMIN_SUPER') throw forbidden('Only the Super Admin can give the final approval');
+  if (!['ADMIN_FINANCE', 'ADMIN_SUPER'].includes(user.role)) throw forbidden('Only a Finance admin or the Super Admin can approve');
   const r = await load(id);
   const { values } = await getSettings();
   const both = r.status === 'SUBMITTED'; // single admin: verify + approve in one go
-  if (both && values.makerChecker) throw badRequest('Finance must verify this payment first (step 1). With maker-checker off, the Super Admin may do both steps.');
+  if (both && (values.makerChecker || user.role !== 'ADMIN_SUPER')) throw badRequest('Verify this payment first (step 1); a different admin then approves it. With maker-checker off, the Super Admin may do both steps.');
   if (!both && r.status !== 'FINANCE_VERIFIED') throw badRequest(`This request is already ${r.status.toLowerCase().replace('_', ' ')}`);
-  if (!both && r.financeBy === user.id && values.makerChecker) throw forbidden('You verified this payment in step 1. A different admin must give the final approval (maker-checker is on).');
+  if (!both) {
+    const why = await step2Check(r, user, values.makerChecker);
+    if (why) throw forbidden(why);
+  }
 
   return prisma.$transaction(
     async (tx) => {
@@ -228,8 +250,8 @@ export async function rejectFund(id: string, user: Staff, reason: string, req: R
   if (r.status === 'SUBMITTED') {
     if (!['ADMIN_FINANCE', 'ADMIN_SUPER'].includes(user.role)) throw forbidden();
   } else if (r.status === 'FINANCE_VERIFIED') {
-    if (user.role !== 'ADMIN_SUPER') throw forbidden('Only the Super Admin can reject a request that Finance has verified');
-    if (r.financeBy === user.id && values.makerChecker) throw forbidden('You verified this payment in step 1. A different admin must decide step 2 (maker-checker is on).');
+    const why = await step2Check(r, user, values.makerChecker);
+    if (why) throw forbidden(why.replace('give the final approval', 'decide step 2'));
   } else throw badRequest(`This request is already ${r.status.toLowerCase()}`);
   await prisma.$transaction(async (tx) => {
     const c = await tx.fundRequest.updateMany({ where: { id, status: r.status }, data: { status: 'REJECTED', rejectReason: reason.trim(), rejectedBy: user.id } });
@@ -259,7 +281,7 @@ export async function describeFunds(items: FundRequest[]) {
     return {
       id: i.id, status: i.status, amount: Number(i.amount), method: i.method, utr: i.utr, paidOn: ymd(i.paidOn), note: i.note,
       receiptNo: i.receiptNo, rejectReason: i.rejectReason, createdAt: i.createdAt, financeAt: i.financeAt, approvedAt: i.approvedAt,
-      financeBy: i.financeBy, financeByName: who(i.financeBy), hasProof: !!i.proofFileKey,
+      financeBy: i.financeBy, financeByName: who(i.financeBy), financeByRole: users.find((u) => u.id === i.financeBy)?.role ?? null, hasProof: !!i.proofFileKey,
       raisedByAdmin: raised.some((r) => r.entityId === i.id), raisedByName: who(raised.find((r) => r.entityId === i.id)?.actorId ?? null) ?? 'Distributor', approvedByName: who(i.approvedBy), rejectedByName: who(i.rejectedBy),
       member: { id: i.memberId, code: m?.distributorCode ?? '—', name: m?.fullName ?? '—', mobile: m?.user.mobile ?? null, status: m?.status ?? 'DELETED', billingBalance: Number(m?.wallet?.billingBalance ?? 0) },
     };

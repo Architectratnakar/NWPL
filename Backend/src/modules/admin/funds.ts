@@ -108,13 +108,13 @@ fundRequests.post('/:id/verify', {
 });
 
 fundRequests.post('/:id/approve', {
-  summary: 'Step 2 (Super Admin): add the money to the member\'s Billing wallet and issue the Fund Receipt',
-  access: ROLES.SUPER,
+  summary: 'Step 2 (a different admin than step 1; the Super Admin must be one of the two): add the money to the Billing wallet and issue the Fund Receipt',
+  access: ROLES.FINANCE,
   handler: ({ params, user, req }) => approveFund(params.id, user, req),
 });
 
 fundRequests.post('/:id/reject', {
-  summary: 'Reject at step 1 (Finance / Super Admin) or step 2 (Super Admin). The wallet is not touched.',
+  summary: 'Reject at step 1 (Finance / Super Admin) or step 2 (same rule as approve). The wallet is not touched.',
   access: ROLES.FINANCE,
   body: z.object({ reason: z.string().trim().min(5, 'Write why it is rejected (at least 5 characters)').max(300) }),
   handler: ({ params, body, user, req }) => rejectFund(params.id, user, body.reason, req),
