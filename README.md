@@ -132,6 +132,31 @@ Notes:
 
 ## New in November 2026
 
+### Billing (office counter · live online "Pay now" · GST invoices)
+- **Billing counter** (Admin → Finance → Billing counter, Super Admin + Finance). Enter a distributor ID, then choose:
+  - the bill type: joining / upgrade / repurchase / retail (types that aren't allowed show why);
+  - a package, or products with quantities (company stock is checked);
+  - counter hand-over or courier;
+  - the payment mode: cash, UPI, card, bank transfer, cheque or Billing wallet. The required reference is checked, and a UTR can't be used twice.
+
+  The bill is created, paid, invoiced and printed in one step (A4 invoice or 80 mm receipt), and a double click makes one bill. The **Office bills** tab has filters, day totals by payment mode and CSV.
+- **Admin → Orders → Mark paid** now asks for the payment mode and reference, and records the staff member.
+- **Online "Pay now" (Razorpay)**:
+  - The amount always comes from the server, and the payment is checked with Razorpay before the order is paid.
+  - A webhook catches payments where the member closed the page, and an order is never paid twice.
+  - Money for a cancelled order, a second payment or a wrong amount is put in Finance → **Online payments → To check**.
+  - Refunds to the card / UPI need a second staff member.
+- **Demo payments:** the server refuses to start with `NODE_ENV=production` and `DEMO_PAYMENTS=true`.
+- **GST invoices:**
+  - GST is worked out per product.
+  - Buyer in the company's state → CGST + SGST; another state → IGST.
+  - Company GSTIN, address and state are set in Plan settings → Company & invoice. A franchise with its own GSTIN is the seller on its invoices.
+  - Invoices show the amount in words.
+  - A credit note (`CN/2026-27/…`) is issued for every approved return.
+- **Unpaid orders** older than 7 days are cancelled once a day (Plan settings; 0 = never). The member sees the reason.
+- No database change. Office details are kept on `Payment.raw`, and credit notes and refund requests as `PendingAction` records.
+- Render: set `DEMO_PAYMENTS=false`, `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`. Webhook URL: `https://<your-site>/api/v1/payments/razorpay/webhook` (events `payment.captured`, `order.paid`, `payment.failed`).
+
 ### Daily royalty (Plan settings → **Daily royalty**; Admin → Finance → **Daily royalty**)
 - Rule: every IST day, **10 % of the company's turnover** makes a pool. Every distributor who has sponsored **2 direct IDs** shares it **equally**. Example: Ram has 2 directs, turnover ₹10,000 → pool ₹1,000. Ram alone → ₹1,000; 4 qualifiers → ₹250 each. Paise are rounded down.
 - Switch: `features.royaltyCto` ("Daily royalty"), **OFF** by default. When you switch it on, the start date is set to today. Rules are in `settings.royalty`: pool %, directs needed, active directs only, member must be active, Company ID excluded, turnover base (before GST / incl. GST / BV), billing-wallet orders excluded, daily limit, carry unpaid forward, start date.

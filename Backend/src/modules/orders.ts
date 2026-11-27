@@ -5,7 +5,8 @@ import { badRequest, forbidden, notFound } from '../lib/http';
 import { isStaff } from '../lib/auth';
 import { env } from '../config/env';
 import { BILLING_GATEWAY, createOrder, markOrderPaid, payFromBilling, requestReturn } from '../services/orders';
-import { renderInvoice } from '../services/invoice';
+import { creditNoteFor, renderCreditNote, renderInvoice } from '../services/invoice';
+import { reportFailure, startOnlinePayment, verifyCheckout } from '../services/payments';
 import { audit } from '../lib/audit';
 import { cancelOrder, deleteOrder } from '../services/orderRemove';
 
@@ -31,7 +32,7 @@ m.post('/', {
 m.post('/:id/pay', {
   summary: 'DEMO payment gateway: marks the order as paid (replace with Razorpay / PayU / Cashfree webhook in production)',
   handler: async ({ user, params, req }) => {
-    if (!env.DEMO_PAYMENTS) throw badRequest('Demo payments are disabled');
+    if (!env.DEMO_PAYMENTS || env.PAYMENT_GATEWAY !== 'demo') throw badRequest('Demo payments are switched off. Use "Pay now" (online) or pay from your Billing wallet.');
     const order = await prisma.order.findUnique({ where: { id: params.id } });
     if (!order) throw notFound('Order');
     if (order.memberId !== user.memberId && !isStaff(user)) throw forbidden();
@@ -40,6 +41,23 @@ m.post('/:id/pay', {
     await audit(req, 'ORDER.PAID', 'Order', order.id, undefined, { gateway: 'DEMO' });
     return paid;
   },
+});
+
+m.post('/:id/pay/start', {
+  summary: 'Online "Pay now": create the gateway order for the SERVER\'s total (re-used for 30 min). Returns the public checkout key.',
+  handler: async ({ user, params, req }) => startOnlinePayment(params.id, memberOnly(user), req),
+});
+
+m.post('/:id/pay/verify', {
+  summary: 'Online "Pay now": checkout result. The signature and the payment are checked with the gateway before the order is paid.',
+  body: z.object({ razorpay_order_id: z.string().min(5).max(60), razorpay_payment_id: z.string().min(5).max(60), razorpay_signature: z.string().min(10).max(200) }),
+  handler: async ({ user, params, body, req }) => verifyCheckout(params.id, memberOnly(user), body, req),
+});
+
+m.post('/:id/pay/failed', {
+  summary: 'Online "Pay now": the checkout window reported a failure (logged only; the order stays unpaid)',
+  body: z.object({ razorpay_order_id: z.string().max(60).optional(), description: z.string().max(300).optional() }),
+  handler: async ({ user, params, body, req }) => reportFailure(params.id, memberOnly(user), body, req),
 });
 
 m.post('/:id/pay-billing', {
@@ -67,7 +85,15 @@ m.get('/my', {
       prisma.order.count({ where }),
       prisma.order.count({ where: { memberId, type: query.type, status: 'CANCELLED' } }),
     ]);
-    return { items, total, page: query.page, pageSize: query.pageSize, cancelledCount: cancelled };
+    // why a cancelled order was cancelled (e.g. "not paid within 7 days") — the member's notice
+    const cancelledIds = items.filter((o) => o.status === 'CANCELLED').map((o) => o.id);
+    const logs = cancelledIds.length ? await prisma.auditLog.findMany({ where: { action: 'ORDER.CANCEL', entityId: { in: cancelledIds } }, select: { entityId: true, after: true } }) : [];
+    const why = new Map(logs.map((l) => [l.entityId, l.after as { by?: string; reason?: string } | null]));
+    const autoCancelled = await prisma.auditLog.count({ where: { action: 'ORDER.CANCEL', createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) }, entityId: { in: (await prisma.order.findMany({ where: { memberId, status: 'CANCELLED' }, select: { id: true } })).map((o) => o.id) }, after: { path: ['by'], equals: 'SYSTEM' } } });
+    return {
+      items: items.map((o) => ({ ...o, cancelReason: why.get(o.id)?.reason ?? null, cancelledBy: why.get(o.id)?.by ?? null })),
+      total, page: query.page, pageSize: query.pageSize, cancelledCount: cancelled, autoCancelledLast30Days: autoCancelled,
+    };
   },
 });
 
@@ -93,7 +119,10 @@ m.get('/:id', {
     });
     if (!o) throw notFound('Order');
     if (o.memberId !== user.memberId && !isStaff(user)) throw forbidden();
-    return o;
+    const refunded = o.returns.find((r) => r.status === 'REFUNDED');
+    const cn = refunded ? await creditNoteFor(refunded.id) : null;
+    // never send gateway internals / staff ids to the browser: only what the member needs
+    return { ...o, payments: o.payments.map((p) => ({ id: p.id, gateway: p.gateway, amount: p.amount, status: p.status, createdAt: p.createdAt })), creditNoteNo: cn?.creditNoteNo ?? null };
   },
 });
 
@@ -106,6 +135,19 @@ m.get('/:id/invoice', {
     if (o.memberId !== user.memberId && !isStaff(user)) throw forbidden();
     if (!o.invoiceNo) throw badRequest('Invoice is generated after payment');
     res.type('html').send(await renderInvoice(o.id));
+  },
+});
+
+m.get('/:id/credit-note', {
+  summary: 'Credit note of my returned order (HTML)',
+  raw: true,
+  handler: async ({ user, params, res }) => {
+    const o = await prisma.order.findUnique({ where: { id: params.id }, include: { returns: { where: { status: 'REFUNDED' } } } });
+    if (!o) throw notFound('Order');
+    if (o.memberId !== user.memberId && !isStaff(user)) throw forbidden();
+    const rr = o.returns[0];
+    if (!rr || !(await creditNoteFor(rr.id))) throw badRequest('There is no credit note for this order');
+    res.type('html').send(await renderCreditNote(rr.id));
   },
 });
 

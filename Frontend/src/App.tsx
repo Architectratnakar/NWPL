@@ -44,6 +44,8 @@ const AdminIncome = lazy(() => import('@/pages/admin/Income'));
 const WalletAdjustments = lazy(() => import('@/pages/admin/WalletAdjustments'));
 const FundRequests = lazy(() => import('@/pages/admin/FundRequests'));
 const AdminRoyalty = lazy(() => import('@/pages/admin/Royalty'));
+const AdminBilling = lazy(() => import('@/pages/admin/Billing'));
+const OnlinePayments = lazy(() => import('@/pages/admin/OnlinePayments'));
 const AddFund = lazy(() => import('@/pages/member/AddFund'));
 const AdminAutopool = lazy(() => import('@/pages/admin/Autopool'));
 const FranchiseList = lazy(() => import('@/pages/admin/Franchises').then((m) => ({ default: m.FranchiseList })));
@@ -146,6 +148,8 @@ export default function App() {
         <Route path="wallet-adjustments" element={<FinanceOnly><S><WalletAdjustments /></S></FinanceOnly>} />
         <Route path="fund-requests" element={<FinanceOnly><S><FundRequests /></S></FinanceOnly>} />
         <Route path="royalty" element={<ReportsOnly><S><AdminRoyalty /></S></ReportsOnly>} />
+        <Route path="billing" element={<FinanceOnly><S><AdminBilling /></S></FinanceOnly>} />
+        <Route path="online-payments" element={<FinanceOnly><S><OnlinePayments /></S></FinanceOnly>} />
         <Route path="ranks" element={<S><RanksAdmin /></S>} />
         <Route path="reports" element={<S><Reports /></S>} />
         <Route path="settings" element={<S><Settings /></S>} />

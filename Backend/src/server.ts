@@ -3,6 +3,7 @@ import { env } from './config/env';
 import { propagatePending } from './engine/bv';
 import { checkDatabase } from './lib/dbcheck';
 import { moveAdjustmentsToBilling } from './services/billingMove';
+import { autoCancelUnpaid } from './services/autoCancel';
 
 async function main() {
   const db = await checkDatabase();
@@ -43,6 +44,19 @@ async function main() {
     }
     propagatePending().catch((e) => console.error('BV propagation failed', e));
   }, 30_000);
+
+  // Daily job (checked every hour, runs once per IST day): cancel unpaid orders older than the setting (default 7 days)
+  let lastCancelDay = '';
+  const cancelJob = () => {
+    const day = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    if (!dbReady || day === lastCancelDay) return;
+    lastCancelDay = day;
+    autoCancelUnpaid()
+      .then(({ days, cancelled }) => { if (cancelled.length) console.log(`🧹 Cancelled ${cancelled.length} unpaid order(s) older than ${days} days: ${cancelled.slice(0, 20).join(', ')}${cancelled.length > 20 ? ' …' : ''}`); })
+      .catch((e) => { lastCancelDay = ''; console.error('Auto-cancel of unpaid orders failed', e); });
+  };
+  setTimeout(cancelJob, 60_000);
+  setInterval(cancelJob, 60 * 60_000);
 }
 
 main().catch((e) => {

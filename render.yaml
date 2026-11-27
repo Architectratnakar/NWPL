@@ -36,7 +36,15 @@ services:
       - key: COOKIE_SAMESITE
         value: lax
       - key: DEMO_PAYMENTS
-        value: "true"
+        value: "false"    # never true on the live site (the server refuses to start)
+      - key: PAYMENT_GATEWAY
+        value: razorpay   # live online "Pay now"; set the three keys below in the dashboard
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: SUPER_ADMIN_OTP
         value: "false"    # true = Super Admin needs an SMS OTP after the password
       - key: SUPER_ADMIN_OTP_MOBILE

@@ -48,7 +48,7 @@ const snapshot = (o: { orderNo: string; type: string; status: string; grandTotal
 });
 
 /** Cancel an unpaid order. `memberId` = only that member's own order. */
-export async function cancelOrder(orderId: string, req: Request, opts: { reason: string; memberId?: string; by: 'MEMBER' | 'ADMIN' }) {
+export async function cancelOrder(orderId: string, req: Request | null, opts: { reason: string; memberId?: string; by: 'MEMBER' | 'ADMIN' | 'SYSTEM' }) {
   const o = await prisma.order.findUnique({ where: { id: orderId } });
   if (!o || (opts.memberId && o.memberId !== opts.memberId)) throw notFound('Order');
   if (o.status === 'CANCELLED') throw badRequest(`Order ${o.orderNo} is already cancelled`);

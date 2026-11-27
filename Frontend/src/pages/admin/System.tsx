@@ -98,6 +98,20 @@ export function Settings() {
               <p className="text-xs text-slate-500 sm:col-span-2">Added funds go to the member's Billing wallet after Finance verifies and the Super Admin approves. Billing money can only pay orders and can never be withdrawn.</p>
             </div>
           </Card>
+          <Card title="Company & invoice (printed on every GST invoice)" subtitle={v.company?.gstin ? undefined : 'Invoices show “DEMO” until the GSTIN is filled in'}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {txtIn('company.legalName', 'Legal name')}{txtIn('company.tagline', 'Tag line')}
+              {txtIn('company.gstin', 'GSTIN', '15 characters, e.g. 09ABCDE1234F1Z5')}{txtIn('company.cin', 'CIN (optional)')}
+              {txtIn('company.addressLine1', 'Address line 1')}{txtIn('company.addressLine2', 'Address line 2')}
+              {txtIn('company.city', 'City')}{txtIn('company.state', 'State', 'e.g. Uttar Pradesh — buyers in this state pay CGST + SGST, others IGST')}
+              {txtIn('company.pincode', 'PIN code')}{txtIn('company.phone', 'Phone')}
+              {txtIn('company.email', 'Email')}{txtIn('company.signatory', 'Authorised signatory name')}
+              {txtIn('company.bankName', 'Bank (printed on invoice)')}{txtIn('company.accountName', 'Account name')}
+              {txtIn('company.accountNumber', 'Account number')}{txtIn('company.ifsc', 'IFSC')}
+              <div className="sm:col-span-2">{txtIn('company.invoiceFooter', 'Invoice footer text')}</div>
+              {numIn('orders.autoCancelUnpaidDays', 'Cancel unpaid orders after (days)', '0 = never. Checked once a day; the member sees the reason')}
+            </div>
+          </Card>
           <Card title="Bonuses & compliance">
             <div className="grid gap-4 sm:grid-cols-2">
               {numIn('specialBonus.amount', 'Women / divyang bonus per rank (₹)')}{numIn('specialBonus.fromRankId', 'Bonus applies from rank #')}

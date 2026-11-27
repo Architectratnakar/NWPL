@@ -6,6 +6,7 @@ import { useAuth } from '@/auth/AuthContext';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, Modal, PageHeader, Pagination, Select, Tabs, Textarea, useToast } from '@/components/ui';
 import { bv, date, dateTime, inr, num, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
+import { emptyPay, OfficePaymentFields, payBody, payProblem, type OfficePay } from '@/components/OfficePayment';
 
 /* ============ PRODUCTS ============ */
 export function Products() {
@@ -28,6 +29,7 @@ export function Products() {
     <div>
       <PageHeader icon={<Boxes className="h-5 w-5" />} title="Products" subtitle="Catalogue with versioned prices — old orders always keep their original price and BV"
         actions={canEdit && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setForm({ sku: '', name: '', category: '', hsnCode: '', gstRate: 18, stock: 0, isActive: true, mrp: '', dp: '', bv: '' })}>Add product</Button>} />
+      {(data ?? []).some((p: any) => !p.hsnCode) && <div className="mb-4"><Callout tone="warn" title={`${(data ?? []).filter((p: any) => !p.hsnCode).length} product(s) have no HSN code`}>GST invoices should show the HSN code of every product. Invoices still work — click a product to add its HSN code.</Callout></div>}
       <Card className="mb-4"><div className="relative max-w-sm"><Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input className="pl-10" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} /></div></Card>
       <Card noPad>
         <DataTable loading={isLoading} rows={rows} columns={[
@@ -148,6 +150,10 @@ export function AdminOrders() {
   const [cancel, setCancel] = useState<any>(null);
   const [why, setWhy] = useState('');
   const [remove, setRemove] = useState<any>(null);
+  const [markPaid, setMarkPaid] = useState<any>(null);
+  const [pay, setPay] = useState<OfficePay>(emptyPay());
+  const doMarkPaid = () => run('mp', () => patch(`/admin/orders/${markPaid.id}/status`, { status: 'PAID', payment: payBody(pay) }), { success: `Order ${markPaid.orderNo} marked paid — invoice generated`, invalidate: ['admin-orders'] })
+    .then((r) => { if (r) setMarkPaid(null); });
   const doCancel = () => run('cx', () => patch(`/admin/orders/${cancel.id}/status`, { status: 'CANCELLED', note: why.trim() }), { success: `Order ${cancel.orderNo} cancelled`, invalidate: ['admin-orders'] })
     .then((r) => { if (r) { setCancel(null); setWhy(''); } });
   return (
@@ -168,7 +174,7 @@ export function AdminOrders() {
           { key: 'grandTotal', header: 'Amount', align: 'right', render: (r: any) => <div><b>{inr(r.grandTotal)}</b><p className="text-xs text-slate-500">{bv(r.bvTotal)} BV</p></div> },
           { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.invoiceNo && <button className="link mt-1 block text-[11px]" onClick={() => openAuthed(`/orders/${r.id}/invoice`)}>{r.invoiceNo}</button>}</div> },
           { key: 'a', header: '', align: 'right', render: (r: any) => canOps && <div className="flex justify-end gap-1">
-            {r.status === 'PENDING_PAYMENT' && <><Button size="sm" variant="secondary" loading={busy === r.id + 'PAID'} onClick={() => move(r.id, 'PAID')}>Cash paid</Button><Button size="sm" variant="ghost" onClick={() => { setWhy(''); setCancel(r); }}>Cancel</Button></>}
+            {r.status === 'PENDING_PAYMENT' && <><Button size="sm" variant="secondary" onClick={() => { setPay(emptyPay()); setMarkPaid(r); }}>Mark paid</Button><Button size="sm" variant="ghost" onClick={() => { setWhy(''); setCancel(r); }}>Cancel</Button></>}
             {['INVOICED', 'PAID'].includes(r.status) && <Button size="sm" variant="secondary" loading={busy === r.id + 'SHIPPED'} onClick={() => move(r.id, 'SHIPPED')}>Ship</Button>}
             {r.status === 'SHIPPED' && <Button size="sm" variant="secondary" loading={busy === r.id + 'DELIVERED'} onClick={() => move(r.id, 'DELIVERED')}>Delivered</Button>}
             {isSuper && ['PENDING_PAYMENT', 'CANCELLED'].includes(r.status) && <Button size="sm" variant="ghost" title="Delete order" aria-label="Delete order" icon={<Trash2 className="h-4 w-4 text-red-600" />} onClick={() => setRemove(r)} />}
@@ -184,6 +190,12 @@ export function AdminOrders() {
         <Field label="Reason *" hint="At least 5 characters, saved in the audit log"><Textarea value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} /></Field>
       </Modal>
       {remove && <DeleteOrderModal order={remove} onClose={() => setRemove(null)} />}
+      <Modal open={!!markPaid} onClose={() => setMarkPaid(null)} title={`Mark order ${markPaid?.orderNo ?? ''} paid`} size="sm"
+        footer={<><Button variant="ghost" onClick={() => setMarkPaid(null)}>Cancel</Button><Button loading={busy === 'mp'} disabled={!!payProblem(pay)} onClick={doMarkPaid}>Mark paid</Button></>}>
+        <p className="mb-3 text-sm text-slate-600">{markPaid?.member?.fullName} ({markPaid?.member?.distributorCode}) · <b>{inr(markPaid?.grandTotal)}</b>. How was the money received at the office?</p>
+        <OfficePaymentFields value={pay} onChange={setPay} modes={['CASH', 'UPI', 'CARD', 'BANK', 'CHEQUE']} />
+        {payProblem(pay) && pay.mode && <p className="mt-2 text-xs text-slate-500">{payProblem(pay)}</p>}
+      </Modal>
     </div>
   );
 }
@@ -221,9 +233,14 @@ export function Returns() {
   const { data, isLoading } = useQuery({ queryKey: ['admin-returns', status], queryFn: () => get('/admin/returns', { status: status || undefined }) });
   const { hasRole } = useAuth();
   const { busy, run } = useAction();
-  const decide = (id: string, approve: boolean) => {
-    if (approve && !confirm('Approve this return? The payment is refunded and the order BV is reversed in the upline.')) return;
-    run(id, () => post(`/admin/returns/${id}/decision`, { approve }), { success: approve ? 'Return approved & refunded' : 'Return rejected', invalidate: ['admin-returns', 'admin-dashboard'] });
+  const [approveRow, setApproveRow] = useState<any>(null);
+  const [refundTo, setRefundTo] = useState<'ORIGINAL' | 'BILLING'>('ORIGINAL');
+  const decide = (id: string, approve: boolean, to?: 'ORIGINAL' | 'BILLING') => {
+    if (!approve && !confirm('Reject this return request?')) return;
+    return run(id, () => post(`/admin/returns/${id}/decision`, { approve, refundTo: to }), {
+      success: approve ? (to === 'ORIGINAL' && approveRow?.paidOnline ? 'Return approved — the card / UPI refund now waits for a 2nd approval in Online payments' : 'Return approved & refunded') : 'Return rejected',
+      invalidate: ['admin-returns', 'admin-dashboard', 'online-payments', 'online-refunds'],
+    }).then((r) => { if (r) setApproveRow(null); });
   };
   return (
     <div>
@@ -235,13 +252,26 @@ export function Returns() {
           { key: 'order', header: 'Order', render: (r: any) => <div><p className="font-semibold">{r.order.orderNo}</p><p className="text-xs text-slate-500">{r.order.type} · {inr(r.order.grandTotal)} · {bv(r.order.bvTotal)} BV</p></div> },
           { key: 'member', header: 'Distributor', render: (r: any) => `${r.order.member?.fullName} (${r.order.member?.distributorCode})` },
           { key: 'reason', header: 'Reason', className: 'max-w-xs whitespace-normal', render: (r: any) => r.reason },
-          { key: 'status', header: 'Status', render: (r: any) => <Badge status={r.status} /> },
+          { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.creditNote && <button className="link mt-1 block text-[11px]" onClick={() => openAuthed(`/admin/returns/${r.id}/credit-note`)}>{r.creditNote}</button>}</div> },
           { key: 'a', header: '', align: 'right', render: (r: any) => r.status === 'REQUESTED' && hasRole('ADMIN_SUPER', 'ADMIN_OPS') && <div className="flex justify-end gap-1">
-            <Button size="sm" variant="secondary" loading={busy === r.id} onClick={() => decide(r.id, true)}>Approve</Button>
+            <Button size="sm" variant="secondary" loading={busy === r.id} onClick={() => { setRefundTo('ORIGINAL'); setApproveRow(r); }}>Approve</Button>
             <Button size="sm" variant="ghost" onClick={() => decide(r.id, false)}>Reject</Button>
           </div> },
         ]} />
       </Card>
+      <Modal open={!!approveRow} onClose={() => setApproveRow(null)} title={`Approve return of ${approveRow?.order?.orderNo ?? ''}?`} size="sm"
+        footer={<><Button variant="ghost" onClick={() => setApproveRow(null)}>Back</Button><Button loading={busy === approveRow?.id} onClick={() => decide(approveRow.id, true, refundTo)}>Approve return</Button></>}>
+        <div className="space-y-3 text-sm">
+          <p>{approveRow?.order?.member?.fullName} ({approveRow?.order?.member?.distributorCode}) · <b>{inr(approveRow?.order?.grandTotal)}</b> · {bv(approveRow?.order?.bvTotal)} BV. The order BV is reversed in the upline, stock comes back, a returned joining deactivates the ID, and a credit note is issued.</p>
+          {approveRow?.paidOnline ? (
+            <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+              <p className="font-semibold">It was paid online. Refund to:</p>
+              <label className="flex items-start gap-2"><input type="radio" className="mt-1 accent-brand-700" checked={refundTo === 'ORIGINAL'} onChange={() => setRefundTo('ORIGINAL')} /><span>The card / UPI it came from (Razorpay) <span className="block text-xs text-slate-500">A second staff member approves the refund in Finance → Online payments</span></span></label>
+              <label className="flex items-start gap-2"><input type="radio" className="mt-1 accent-brand-700" checked={refundTo === 'BILLING'} onChange={() => setRefundTo('BILLING')} /><span>The distributor's Billing wallet <span className="block text-xs text-slate-500">Can only be used for orders, not withdrawn</span></span></label>
+            </div>
+          ) : <p className="text-slate-600">{approveRow?.paidBy?.includes('BILLING_WALLET') ? 'Paid from the Billing wallet — the money goes back to the Billing wallet.' : 'Paid at the office or a franchise — give the money back the same way and keep the credit note.'}</p>}
+        </div>
+      </Modal>
     </div>
   );
 }

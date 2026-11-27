@@ -11,6 +11,10 @@ export interface PlanSettings {
   royalty: RoyaltySettings;
   /** "Add fund": the company account members pay into (shown on the member's Add Fund page) */
   fund: { companyAccount: FundCompanyAccount };
+  /** Seller details printed on every GST invoice (Plan settings → Company & invoice) */
+  company: CompanySettings;
+  /** Orders: unpaid orders older than this many days are cancelled by the daily job (0 = never) */
+  orders: { autoCancelUnpaidDays: number };
   placement: { mode: string };
   coolingOffDays: number;
   payoutAlertPercent: number;
@@ -56,6 +60,47 @@ export interface FundCompanyAccount {
   note: string;
 }
 
+export interface CompanySettings {
+  legalName: string;
+  tagline: string;
+  gstin: string;
+  cin: string;
+  addressLine1: string;
+  addressLine2: string;
+  city: string;
+  /** state name, e.g. "Uttar Pradesh" — decides CGST + SGST or IGST */
+  state: string;
+  pincode: string;
+  phone: string;
+  email: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  ifsc: string;
+  invoiceFooter: string;
+  signatory: string;
+}
+
+export const DEFAULT_COMPANY: CompanySettings = {
+  legalName: 'Navarth Wellness Pvt. Ltd.',
+  tagline: 'Jiyo Zindagi Shaan Se',
+  gstin: '',
+  cin: '',
+  addressLine1: '',
+  addressLine2: '',
+  city: '',
+  state: '',
+  pincode: '',
+  phone: '',
+  email: '',
+  bankName: '',
+  accountName: '',
+  accountNumber: '',
+  ifsc: '',
+  invoiceFooter: 'Goods once sold can be returned within the cooling-off period as per the company return policy.',
+  signatory: '',
+};
+
 export interface AutopoolLevel {
   level: number;        // 1..9
   income: number;       // ₹ paid once when this level is complete
@@ -97,6 +142,8 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   royalty: DEFAULT_ROYALTY,
   withdrawal: { minAmount: 500, maxAmount: 50000, allowedDays: ['MON', 'THU'], enforceDays: false },
   fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
+  company: DEFAULT_COMPANY,
+  orders: { autoCancelUnpaidDays: 7 },
   placement: { mode: 'SPONSOR_CHOOSES_SIDE_EXTREME' },
   coolingOffDays: 30,
   payoutAlertPercent: 50,
@@ -128,6 +175,8 @@ export async function getSettings(): Promise<{ version: number; values: PlanSett
       royalty: { ...DEFAULT_ROYALTY, ...v.royalty },
       fund: { ...DEFAULT_SETTINGS.fund, ...v.fund, companyAccount: { ...DEFAULT_SETTINGS.fund.companyAccount, ...v.fund?.companyAccount } },
       specialBonus: { ...DEFAULT_SETTINGS.specialBonus, ...v.specialBonus },
+      company: { ...DEFAULT_COMPANY, ...v.company },
+      orders: { ...DEFAULT_SETTINGS.orders, ...v.orders },
       features: { ...DEFAULT_SETTINGS.features, ...v.features },
       autopool: {
         ...DEFAULT_AUTOPOOL,

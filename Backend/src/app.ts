@@ -33,13 +33,16 @@ import { royalty } from './modules/admin/royalty';
 import { royaltyMe } from './modules/royalty';
 import * as autopool from './modules/autopool';
 import * as franchise from './modules/franchise';
+import { billing } from './modules/admin/billing';
+import { payments, adminPayments } from './modules/payments';
 
 export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(cors({ origin: env.WEB_ORIGIN.split(',').map((o) => o.trim()), credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
+  // keep the raw body: the payment gateway webhook signature is checked over the exact bytes
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf); } }));
   app.use(cookieParser());
   if (env.NODE_ENV !== 'test') app.use(morgan('dev'));
 
@@ -48,6 +51,9 @@ export function createApp() {
   api.use('/auth/login', rateLimit({ windowMs: 15 * 60_000, limit: 50, standardHeaders: true, legacyHeaders: false }));
   // Super Admin OTP: a 6-digit code must not be guessable by brute force (also capped at 5 tries per OTP)
   api.use(['/auth/login/verify-otp', '/auth/login/resend-otp'], rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+  // online payment: start / verify / webhook can not be hammered
+  api.use(/^\/orders\/[^/]+\/pay(\/|$)/, rateLimit({ windowMs: 15 * 60_000, limit: 60, standardHeaders: true, legacyHeaders: false }));
+  api.use('/payments/razorpay/webhook', rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }));
   api.get('/health', async (_req, res) => {
     const db = await checkDatabase();
     res.status(db.ok ? 200 : 503).json({ data: { ok: db.ok, database: db.status, fix: db.fix ?? null, time: new Date().toISOString() } });
@@ -58,7 +64,7 @@ export function createApp() {
     adminCore.dashboard, adminCore.users, adminCore.members, adminCore.kyc, adminCore.auditLog,
     adminCommerce.products, adminCommerce.packages, adminCommerce.ranks, adminCommerce.orders, adminCommerce.returns,
     adminMoney.closings, adminMoney.withdrawals, adminMoney.settings, adminMoney.reports, adminMoney.tickets,
-    adminIncome.income, walletAdjust, fundRequests, royalty,
+    adminIncome.income, walletAdjust, fundRequests, royalty, billing, payments, adminPayments,
     autopool.admin, autopool.member,
     franchise.admin, franchise.panel,
   ];

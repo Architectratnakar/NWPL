@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Package, RotateCcw, Trash2, XCircle } from 'lucide-react';
+import { FileText, Package, RotateCcw, Trash2, WalletCards, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { del, get, openAuthed, post, type Paged } from '@/api/client';
-import { Badge, Button, Card, DataTable, Field, KeyValue, Modal, PageHeader, Pagination, Tabs, Textarea } from '@/components/ui';
+import { Badge, Button, Callout, Card, DataTable, Field, KeyValue, Modal, PageHeader, Pagination, Tabs, Textarea } from '@/components/ui';
 import { bv, date, dateTime, inr } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 import PayModal, { type OrderLite } from './PayModal';
 
-interface Order extends OrderLite { status: string; invoiceNo: string | null; createdAt: string; paidAt: string | null; returns: { status: string }[]; _count: { items: number } }
+interface Order extends OrderLite { status: string; invoiceNo: string | null; createdAt: string; paidAt: string | null; returns: { status: string }[]; _count: { items: number }; cancelReason?: string | null; cancelledBy?: string | null }
 
 export default function Orders() {
   const [type, setType] = useState('');
@@ -15,7 +16,7 @@ export default function Orders() {
   const [showCancelled, setShowCancelled] = useState(false);
   const { data, isLoading } = useQuery({
     queryKey: ['orders', type, page, showCancelled],
-    queryFn: () => get<Paged<Order> & { cancelledCount: number }>('/orders/my', { type: type || undefined, page, showCancelled: showCancelled || undefined }),
+    queryFn: () => get<Paged<Order> & { cancelledCount: number; autoCancelledLast30Days: number }>('/orders/my', { type: type || undefined, page, showCancelled: showCancelled || undefined }),
   });
   const [view, setView] = useState<string | null>(null);
   const [pay, setPay] = useState<OrderLite | null>(null);
@@ -23,6 +24,13 @@ export default function Orders() {
   const [remove, setRemove] = useState<Order | null>(null);
   const [why, setWhy] = useState('');
   const { busy, run } = useAction();
+  const { data: w } = useQuery({ queryKey: ['wallet', 'pay'], queryFn: () => get('/finance/wallet', { pageSize: 1 }) });
+  const billing = Number(w?.wallet?.billingBalance ?? 0);
+  const hasUnpaid = data?.items.some((o) => o.status === 'PENDING_PAYMENT');
+  const payWallet = (o: Order) => {
+    if (!confirm(`Pay ${inr(o.grandTotal)} for order ${o.orderNo} from your Billing wallet?`)) return;
+    run(`w${o.id}`, () => post(`/orders/${o.id}/pay-billing`), { success: `Paid ${inr(o.grandTotal)} from your Billing wallet — invoice generated`, invalidate: ['orders', 'wallet', 'order'] });
+  };
   const doCancel = () => run('c', () => post(`/orders/${cancel!.id}/cancel`, { reason: why.trim() || undefined }), { success: `Order ${cancel!.orderNo} cancelled`, invalidate: ['orders', 'order'] }).then((r) => { if (r) { setCancel(null); setWhy(''); } });
   const doRemove = () => run('r', () => del(`/orders/${remove!.id}`), { success: `Order ${remove!.orderNo} removed`, invalidate: ['orders'] }).then((r) => r && setRemove(null));
   return (
@@ -35,6 +43,13 @@ export default function Orders() {
           Show cancelled{data?.cancelledCount ? ` (${data.cancelledCount})` : ''}
         </label>
       </div>
+      {!!data?.autoCancelledLast30Days && <div className="mb-4"><Callout tone="warn" title={`${data.autoCancelledLast30Days} unpaid order${data.autoCancelledLast30Days > 1 ? 's were' : ' was'} cancelled automatically`}>Orders that are not paid within a few days are cancelled. Tick “Show cancelled” to see them, and place a new order when you are ready.</Callout></div>}
+      {hasUnpaid && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-sm">
+          <span>Billing wallet: <b>{inr(billing, 2)}</b> <span className="text-slate-500">— can pay your orders</span></span>
+          <Link className="link font-semibold" to="/app/add-fund">Add fund →</Link>
+        </div>
+      )}
       <Card noPad>
         <DataTable loading={isLoading} rows={data?.items} onRowClick={(r) => setView(r.id)} empty="No orders yet"
           columns={[
@@ -42,11 +57,12 @@ export default function Orders() {
             { key: 'type', header: 'Type', render: (r) => <Badge>{r.type}</Badge> },
             { key: 'total', header: 'Amount', align: 'right', render: (r) => <b>{inr(r.grandTotal)}</b> },
             { key: 'bv', header: 'BV', align: 'right', render: (r) => bv(r.bvTotal) },
-            { key: 'status', header: 'Status', render: (r) => <div className="flex gap-1"><Badge status={r.status} />{r.returns[0] && <Badge status={r.returns[0].status}>Return {r.returns[0].status.toLowerCase()}</Badge>}</div> },
+            { key: 'status', header: 'Status', render: (r) => <div><div className="flex gap-1"><Badge status={r.status} />{r.returns[0] && <Badge status={r.returns[0].status}>Return {r.returns[0].status.toLowerCase()}</Badge>}</div>{r.status === 'CANCELLED' && r.cancelReason && <p className="mt-1 max-w-[220px] whitespace-normal text-[11px] text-slate-500">{r.cancelledBy === 'SYSTEM' ? 'Auto: ' : ''}{r.cancelReason}</p>}</div> },
             { key: 'inv', header: 'Invoice', render: (r) => r.invoiceNo ? <button className="link text-xs" onClick={(e) => { e.stopPropagation(); openAuthed(`/orders/${r.id}/invoice`); }}>{r.invoiceNo}</button>
                 : r.status === 'PENDING_PAYMENT' ? (
                   <div className="flex gap-1">
                     <Button size="sm" onClick={(e) => { e.stopPropagation(); setPay(r); }}>Pay now</Button>
+                    <Button size="sm" variant="secondary" title={billing < Number(r.grandTotal) ? `Billing wallet has ${inr(billing, 2)}` : 'Pay from your Billing wallet'} disabled={billing < Number(r.grandTotal)} loading={busy === `w${r.id}`} icon={<WalletCards className="h-4 w-4" />} onClick={(e) => { e.stopPropagation(); payWallet(r); }}>Wallet</Button>
                     <Button size="sm" variant="ghost" icon={<XCircle className="h-4 w-4" />} onClick={(e) => { e.stopPropagation(); setWhy(''); setCancel(r); }}>Cancel</Button>
                   </div>
                 ) : r.status === 'CANCELLED' ? (
@@ -79,18 +95,19 @@ function OrderDetail({ id, onClose }: { id: string; onClose: () => void }) {
     <Modal open onClose={onClose} title={o ? `Order ${o.orderNo}` : 'Order'} size="lg"
       footer={o && <>
         {o.invoiceNo && <Button variant="outline" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/orders/${id}/invoice`)}>Invoice</Button>}
+        {o.creditNoteNo && <Button variant="outline" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/orders/${id}/credit-note`)}>Credit note</Button>}
         {o.paidAt && !['RETURNED', 'CANCELLED'].includes(o.status) && !o.returns.some((r: { status: string }) => r.status === 'REQUESTED') && <Button variant="outline" icon={<RotateCcw className="h-4 w-4" />} onClick={() => setRet(true)}>Request return</Button>}
         <Button onClick={onClose}>Close</Button>
       </>}>
       {o && (
         <div className="space-y-5">
-          <KeyValue cols={3} items={[['Type', o.type], ['Status', <Badge key="s" status={o.status} />], ['Invoice', o.invoiceNo ?? '—'], ['Placed', dateTime(o.createdAt)], ['Paid', dateTime(o.paidAt)], ['Payment', o.payments[0]?.gateway ?? '—']]} />
+          <KeyValue cols={3} items={[['Type', o.type], ['Status', <Badge key="s" status={o.status} />], ['Invoice', o.invoiceNo ?? '—'], ['Placed', dateTime(o.createdAt)], ['Paid', dateTime(o.paidAt)], ['Payment', payLabel(o.payments.find((p: { status: string }) => p.status !== 'CREATED' && p.status !== 'FAILED')?.gateway)]]} />
           <div className="overflow-hidden rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50"><tr><th className="th">Product</th><th className="th text-right">Qty</th><th className="th text-right">Rate</th><th className="th text-right">BV</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {o.items.map((i: { id: number; qty: number; unitPrice: string; unitBv: string; product: { name: string } }) => (
-                  <tr key={i.id}><td className="td">{i.product.name}</td><td className="td text-right">{i.qty}</td><td className="td text-right">{Number(i.unitPrice) ? inr(i.unitPrice) : 'In package'}</td><td className="td text-right">{bv(Number(i.unitBv) * i.qty)}</td></tr>
+                  <tr key={i.id}><td className="td">{i.product.name}</td><td className="td text-right">{i.qty}</td><td className="td text-right">{o.packageId || !Number(i.unitPrice) ? 'In package' : inr(i.unitPrice)}</td><td className="td text-right">{bv(Number(i.unitBv) * i.qty)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -113,4 +130,10 @@ function OrderDetail({ id, onClose }: { id: string; onClose: () => void }) {
       )}
     </Modal>
   );
+}
+
+const PAY_LABEL: Record<string, string> = { RAZORPAY: 'Online (Razorpay)', BILLING_WALLET: 'Billing wallet', OFFICE_CASH: 'Cash at office', OFFICE_UPI: 'UPI at office', OFFICE_CARD: 'Card at office', OFFICE_BANK: 'Bank transfer', OFFICE_CHEQUE: 'Cheque', DEMO: 'Demo', CASH_FRANCHISE: 'Cash' };
+function payLabel(g?: string) {
+  if (!g) return '—';
+  return PAY_LABEL[g] ?? (g.startsWith('FRANCHISE_') ? `${g.replace('FRANCHISE_', '').toLowerCase()} at franchise` : g);
 }

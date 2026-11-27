@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { findState, GSTIN_RE, stateFromGstin } from '../../lib/gst';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { createModule, PageQuery } from '../../lib/openapi';
@@ -221,6 +222,14 @@ settings.post('/', {
     if (merged.features?.royaltyCto && !merged.royalty?.startDate) {
       merged.royalty = { ...DEFAULT_SETTINGS.royalty, ...merged.royalty, startDate: new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10) };
     }
+    // company details printed on GST invoices
+    const co = (merged as { company?: { gstin?: string; state?: string } }).company;
+    if (co?.gstin && !GSTIN_RE.test(co.gstin.trim().toUpperCase())) throw badRequest('Company GSTIN is not valid (15 characters, e.g. 09ABCDE1234F1Z5)');
+    if (co?.gstin) co.gstin = co.gstin.trim().toUpperCase();
+    if (co?.state && !findState(co.state)) throw badRequest(`Company state "${co.state}" is not an Indian state / UT name`);
+    if (co?.state && co.gstin && stateFromGstin(co.gstin)?.code !== findState(co.state)?.code) throw badRequest('The company state does not match the first 2 digits of the GSTIN');
+    const days = Number((merged as { orders?: { autoCancelUnpaidDays?: number } }).orders?.autoCancelUnpaidDays ?? 0);
+    if (!Number.isInteger(days) || days < 0 || days > 365) throw badRequest('“Cancel unpaid orders after” must be 0–365 days');
     const last = await prisma.planSetting.findFirst({ orderBy: { version: 'desc' } });
     const row = await prisma.planSetting.create({
       data: { version: (last?.version ?? 0) + 1, values: merged as Prisma.InputJsonValue, effectiveFrom: body.effectiveFrom ?? new Date(), createdBy: user.id },

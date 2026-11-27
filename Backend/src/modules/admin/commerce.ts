@@ -6,7 +6,10 @@ import { ROLES } from '../../lib/auth';
 import { badRequest, notFound } from '../../lib/http';
 import { audit } from '../../lib/audit';
 import { ensurePackagePriceOptional } from '../../lib/dbcheck';
-import { approveReturn, currentPrices, markOrderPaid, packagePrice } from '../../services/orders';
+import { approveReturn, currentPrices, ONLINE_GATEWAYS, packagePrice } from '../../services/orders';
+import { markPaidAtOffice, OFFICE_MODES } from '../../services/officeBilling';
+import { creditNoteFor, renderCreditNote } from '../../services/invoice';
+import { autoCancelUnpaid } from '../../services/autoCancel';
 import { cancelOrder, deleteOrder, orderDeleteBlockers } from '../../services/orderRemove';
 
 /* ======================= PRODUCTS ======================= */
@@ -196,7 +199,7 @@ orders.get('/', {
       ...(query.q ? { OR: [{ orderNo: { contains: query.q.toUpperCase() } }, { invoiceNo: { contains: query.q.toUpperCase() } }, { member: { distributorCode: { contains: query.q.toUpperCase() } } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { member: { select: { distributorCode: true, fullName: true } } } }),
+      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { member: { select: { distributorCode: true, fullName: true } }, payments: { where: { status: { in: ['SUCCESS', 'REFUNDED'] } }, select: { gateway: true } } } }),
       prisma.order.count({ where }),
     ]);
     return { items, total, page: query.page, pageSize: query.pageSize };
@@ -206,13 +209,20 @@ orders.get('/', {
 orders.patch('/:id/status', {
   summary: 'Move an order through dispatch (SHIPPED / DELIVERED / CANCELLED) or mark a pending order paid (cash at franchise)',
   access: ROLES.OPS,
-  body: z.object({ status: z.enum(['PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED']), note: z.string().optional() }),
+  body: z.object({
+    status: z.enum(['PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED']),
+    note: z.string().optional(),
+    /** required for PAID: how the money was received at the office */
+    payment: z.object({ mode: z.enum(OFFICE_MODES), reference: z.string().trim().max(40).optional(), paidOn: z.string().optional(), bank: z.string().trim().max(60).optional(), note: z.string().trim().max(200).optional() }).optional(),
+  }),
   handler: async ({ params, body, req, user }) => {
     const o = await prisma.order.findUnique({ where: { id: params.id } });
     if (!o) throw notFound('Order');
     if (body.status === 'PAID') {
       if (o.status !== 'PENDING_PAYMENT') throw badRequest('Only unpaid orders can be marked paid');
-      await markOrderPaid(o.id, 'CASH_FRANCHISE', `CASH-${Date.now()}`, user.id);
+      if (!body.payment) throw badRequest('Choose how the money was received (cash, UPI, card, bank transfer or cheque)');
+      await markPaidAtOffice(o.id, body.payment, { id: user.id, name: user.name }, req);
+      return { ok: true };
     } else if (body.status === 'CANCELLED') {
       if (!body.note || body.note.trim().length < 5) throw badRequest('Write why the order is cancelled (at least 5 characters)');
       await cancelOrder(o.id, req, { by: 'ADMIN', reason: body.note.trim() }); // writes its own audit row
@@ -251,21 +261,44 @@ returns.get('/', {
   handler: async ({ query }) => {
     const where = { status: query.status };
     const [items, total] = await Promise.all([
-      prisma.returnRequest.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { order: { include: { member: { select: { distributorCode: true, fullName: true } } } } } }),
+      prisma.returnRequest.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { order: { include: { member: { select: { distributorCode: true, fullName: true } }, payments: { where: { status: { in: ['SUCCESS', 'REFUNDED'] } }, select: { gateway: true, amount: true } } } } } }),
       prisma.returnRequest.count({ where }),
     ]);
-    return { items, total, page: query.page, pageSize: query.pageSize };
+    const out = await Promise.all(items.map(async (r) => ({
+      ...r,
+      paidOnline: r.order.payments.some((p) => ONLINE_GATEWAYS.includes(p.gateway)),
+      paidBy: r.order.payments.map((p) => p.gateway),
+      creditNote: r.status === 'REFUNDED' ? (await creditNoteFor(r.id))?.creditNoteNo ?? null : null,
+    })));
+    return { items: out, total, page: query.page, pageSize: query.pageSize };
   },
 });
 
 returns.post('/:id/decision', {
   summary: 'Approve (refund + reverse BV) or reject a return',
   access: ROLES.OPS,
-  body: z.object({ approve: z.boolean() }),
+  body: z.object({ approve: z.boolean(), refundTo: z.enum(['ORIGINAL', 'BILLING']).default('ORIGINAL').openapi({ description: 'Online (card / UPI) payments: ORIGINAL = refund through the gateway after a 2nd approval; BILLING = to the Billing wallet' }) }),
   handler: async ({ params, body, req, user }) => {
-    if (body.approve) await approveReturn(params.id, user.id);
+    if (body.approve) await approveReturn(params.id, user.id, body.refundTo);
     else await prisma.returnRequest.update({ where: { id: params.id }, data: { status: 'REJECTED' } });
-    await audit(req, body.approve ? 'RETURN.APPROVE' : 'RETURN.REJECT', 'ReturnRequest', params.id);
+    await audit(req, body.approve ? 'RETURN.APPROVE' : 'RETURN.REJECT', 'ReturnRequest', params.id, undefined, body.approve ? { refundTo: body.refundTo } : undefined);
     return { ok: true };
+  },
+});
+
+returns.get('/:id/credit-note', {
+  summary: 'Credit note of an approved return (HTML, printable)',
+  access: ROLES.STAFF,
+  raw: true,
+  handler: async ({ params, res }) => res.type('html').send(await renderCreditNote(params.id)),
+});
+
+orders.post('/auto-cancel', {
+  summary: 'Run the daily "cancel unpaid orders" job now (Plan settings → orders.autoCancelUnpaidDays; 0 = never)',
+  access: ROLES.SUPER,
+  handler: async ({ req }) => {
+    const r = await autoCancelUnpaid();
+    await audit(req, 'ORDER.AUTO_CANCEL_RUN', 'Order', '-', undefined, { days: r.days, count: r.cancelled.length });
+    return r;
   },
 });

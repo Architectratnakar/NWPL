@@ -52,10 +52,27 @@ const schema = z.object({
   ENCRYPTION_SECRET: z.string().min(8),
   UPLOAD_DIR: z.string().default('uploads'),
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  /** DEMO "Pay now" marks an order paid WITHOUT taking money. Never true on the live site. */
   DEMO_PAYMENTS: z
     .string()
     .default('true')
-    .transform((v) => v === 'true'),
+    .transform((v) => v.trim().toLowerCase() === 'true'),
+  /** Only for a staging copy that runs with NODE_ENV=production: allow DEMO_PAYMENTS=true anyway */
+  ALLOW_DEMO_PAYMENTS_IN_PRODUCTION: z
+    .string()
+    .default('false')
+    .transform((v) => v.trim().toLowerCase() === 'true'),
+
+  // ---- Online payment gateway (members' "Pay now") ----
+  /** razorpay = live online payments · demo = demo button (needs DEMO_PAYMENTS=true) · none = Billing wallet only */
+  PAYMENT_GATEWAY: z.enum(['razorpay', 'demo', 'none']).default('demo'),
+  RAZORPAY_KEY_ID: z.string().trim().default(''),
+  RAZORPAY_KEY_SECRET: z.string().trim().default(''),
+  RAZORPAY_WEBHOOK_SECRET: z.string().trim().default(''),
+  /** only for tests (a mock Razorpay); leave empty */
+  RAZORPAY_API_BASE: z.string().trim().default('https://api.razorpay.com/v1'),
+  /** shown in the Razorpay checkout window */
+  PAYMENT_BRAND_NAME: z.string().default('Navarth Wellness'),
 
   // ---- Billing wallet: move earlier admin credits out of the Income wallet when the server starts ----
   AUTO_MOVE_ADJUSTMENTS: z
@@ -97,3 +114,17 @@ if (!parsed.success) {
   process.exit(1);
 }
 export const env = parsed.data;
+
+// Safety: the demo "Pay now" gives IDs and products away for free — refuse to run it on the live site.
+if (env.NODE_ENV === 'production' && env.DEMO_PAYMENTS && !env.ALLOW_DEMO_PAYMENTS_IN_PRODUCTION) {
+  console.error('\n❌ DEMO_PAYMENTS=true is not allowed when NODE_ENV=production: the demo "Pay now" marks orders paid without taking any money.');
+  console.error('   Fix: set DEMO_PAYMENTS=false (Render → Backend → Environment). For live online payments also set PAYMENT_GATEWAY=razorpay and the Razorpay keys.');
+  console.error('   (Only for a test copy: ALLOW_DEMO_PAYMENTS_IN_PRODUCTION=true lets it start anyway.)\n');
+  process.exit(1);
+}
+if (env.PAYMENT_GATEWAY === 'razorpay' && (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET)) {
+  console.warn('⚠️  PAYMENT_GATEWAY=razorpay but RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are empty — online "Pay now" is switched off until they are set.');
+}
+if (env.PAYMENT_GATEWAY === 'razorpay' && !env.RAZORPAY_WEBHOOK_SECRET) {
+  console.warn('⚠️  RAZORPAY_WEBHOOK_SECRET is empty — payments where the member closes the page before returning are only found by "Check with Razorpay".');
+}

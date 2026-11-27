@@ -1,12 +1,13 @@
 import { Prisma, type OrderType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { badRequest, notFound } from '../lib/http';
-import { nextInvoiceNo, nextOrderNo } from '../lib/counters';
+import { istParts, nextCounter, nextInvoiceNo, nextOrderNo } from '../lib/counters';
 import { propagatePosting } from '../engine/bv';
 import { getSettings } from '../lib/settings';
 import { enterAutopool } from '../engine/autopool';
 import { createFranchiseCommission, franchiseReturnStockIn, franchiseSaleStockOut } from './franchise';
 import { creditBilling, debitBilling } from './wallet';
+import { taxLines, taxTotals } from '../lib/gst';
 
 /** Payment gateway name for orders paid from the member's Billing wallet */
 export const BILLING_GATEWAY = 'BILLING_WALLET';
@@ -36,15 +37,13 @@ export async function packagePrice(pkg: { price: Prisma.Decimal | null; items: {
   return { price: fixed ? D(pkg.price!) : productsTotal, fixedPrice: fixed, productsTotal };
 }
 
-/** GST included in a GST-inclusive amount */
-const gstPart = (gross: Prisma.Decimal, rate: Prisma.Decimal.Value) => gross.sub(gross.div(D(1).add(D(rate).div(100)))).toDecimalPlaces(2);
 
 export interface CreateOrderInput {
   memberId: string;
   type: OrderType;
   packageCode?: string;
   items?: { productId: number; qty: number }[];
-  shipping?: Record<string, string>;
+  shipping?: Record<string, unknown>;
   /** set when the order is sold at a franchise counter (stock comes from the franchise) */
   franchiseId?: string | null;
 }
@@ -80,8 +79,15 @@ export async function createOrder(input: CreateOrderInput) {
     if (pp.price.lte(0)) throw badRequest('This package has no price yet. Please contact the company.');
     grand = pp.price;
     bv = D(pkg.bv);
-    // the package price covers the bundled products; item prices are shown as 0 (bundle)
-    lines = pkg.items.map((i) => ({ productId: i.productId, qty: i.qty, unitPrice: D(0), unitBv: D(0), gstRate: i.product.gstRate }));
+    // The package price is shared over its products in proportion to their current DP (by quantity when there is no DP),
+    // so every product carries its own value and its own GST rate on the invoice. BV stays on the package.
+    const dp = await currentPrices(pkg.items.map((i) => i.productId));
+    const weights = pkg.items.map((i) => D(dp.get(i.productId)?.dp ?? 0).mul(i.qty));
+    const tw = weights.reduce((a, w) => a.add(w), D(0));
+    lines = pkg.items.map((i, k) => {
+      const share = tw.gt(0) ? grand.mul(weights[k]).div(tw) : grand.mul(i.qty).div(pkg.items.reduce((a, x) => a + x.qty, 0) || 1);
+      return { productId: i.productId, qty: i.qty, unitPrice: share.div(i.qty).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN), unitBv: D(0), gstRate: i.product.gstRate };
+    });
   } else {
     if (!input.items?.length) throw badRequest('Add at least one product');
     if (input.type === 'REPURCHASE' && member.packageTier === 'NONE') throw badRequest('Activate your ID first');
@@ -98,7 +104,9 @@ export async function createOrder(input: CreateOrderInput) {
     }
   }
 
-  const gst = lines.length ? gstPart(grand, lines[0].gstRate) : gstPart(grand, 18);
+  // GST per line with each product's own rate (prices are GST-inclusive); paise from rounding go to the last line
+  const t = lines.length ? taxTotals(taxLines(lines, grand)) : { taxable: grand.div(1.18).toDecimalPlaces(2), tax: grand.sub(grand.div(1.18).toDecimalPlaces(2)) };
+  const gst = t.tax;
   return prisma.$transaction(async (tx) =>
     tx.order.create({
       data: {
@@ -110,7 +118,7 @@ export async function createOrder(input: CreateOrderInput) {
         gstTotal: gst,
         grandTotal: grand,
         bvTotal: bv,
-        shipping: input.shipping ?? undefined,
+        shipping: (input.shipping as Prisma.InputJsonValue) ?? undefined,
         franchiseId: input.franchiseId ?? null,
         items: { create: lines },
       },
@@ -129,7 +137,15 @@ export async function markOrderPaid(
   gatewayRef?: string,
   actorId = 'system',
   /** runs INSIDE the payment transaction after the order is claimed (e.g. debit the Billing wallet); if it throws, nothing is paid */
-  opts?: { inTx?: (tx: Prisma.TransactionClient, order: { id: string; orderNo: string; memberId: string; grandTotal: Prisma.Decimal }) => Promise<unknown> },
+  opts?: {
+    inTx?: (tx: Prisma.TransactionClient, order: { id: string; orderNo: string; memberId: string; grandTotal: Prisma.Decimal }) => Promise<unknown>;
+    /** details saved on the Payment (office bill: mode, reference, billed by …). Never card / UPI numbers. */
+    raw?: Record<string, unknown>;
+    /** refuse the payment when company stock is not enough (office counter) */
+    strictStock?: boolean;
+    /** an existing CREATED / FAILED Payment row (online gateway) becomes SUCCESS instead of a new row */
+    paymentId?: string;
+  },
 ) {
   const { values: s } = await getSettings();
   const posting = await prisma.$transaction(async (tx) => {
@@ -142,7 +158,16 @@ export async function markOrderPaid(
     if (claimed.count !== 1) return null;
     await tx.order.update({ where: { id: orderId }, data: { invoiceNo: await nextInvoiceNo(tx) } });
     if (opts?.inTx) await opts.inTx(tx, { id: order.id, orderNo: order.orderNo, memberId: order.memberId!, grandTotal: order.grandTotal });
-    await tx.payment.create({ data: { orderId, gateway, gatewayRef: gatewayRef ?? `${gateway}-${orderId}`, amount: order.grandTotal, status: 'SUCCESS' } });
+    if (opts?.paymentId) {
+      const prev = await tx.payment.findUnique({ where: { id: opts.paymentId } });
+      const done = await tx.payment.updateMany({
+        where: { id: opts.paymentId, orderId, status: { in: ['CREATED', 'FAILED'] } },
+        data: { status: 'SUCCESS', raw: { ...((prev?.raw as object) ?? {}), ...(opts.raw ?? {}) } as Prisma.InputJsonValue },
+      });
+      if (done.count !== 1) throw badRequest('This payment was already used');
+    } else {
+      await tx.payment.create({ data: { orderId, gateway, gatewayRef: gatewayRef ?? `${gateway}-${orderId}`, amount: order.grandTotal, status: 'SUCCESS', raw: opts?.raw ? (opts.raw as Prisma.InputJsonValue) : undefined } });
+    }
 
     const member = await tx.member.findUniqueOrThrow({ where: { id: order.memberId! } });
     let tier = member.packageTier;
@@ -166,7 +191,15 @@ export async function markOrderPaid(
       await franchiseSaleStockOut(tx, { id: order.id, franchiseId: order.franchiseId, orderNo: order.orderNo }, items, actorId);
       await createFranchiseCommission(tx, { id: order.id, franchiseId: order.franchiseId, subTotal: order.subTotal });
     } else {
-      for (const it of items) await tx.product.update({ where: { id: it.productId }, data: { stock: { decrement: it.qty } } });
+      for (const it of items) {
+        if (opts?.strictStock) {
+          const ok = await tx.product.updateMany({ where: { id: it.productId, stock: { gte: it.qty } }, data: { stock: { decrement: it.qty } } });
+          if (ok.count !== 1) {
+            const p = await tx.product.findUnique({ where: { id: it.productId }, select: { name: true, stock: true } });
+            throw badRequest(`Not enough stock of ${p?.name ?? 'a product'} (${p?.stock ?? 0} left, need ${it.qty})`);
+          }
+        } else await tx.product.update({ where: { id: it.productId }, data: { stock: { decrement: it.qty } } });
+      }
     }
 
     if (order.bvTotal.gt(0) || pairUnits) {
@@ -180,7 +213,28 @@ export async function markOrderPaid(
 }
 
 /** Approve a return: refund, reverse BV (and the joining unit), deactivate if it was the joining order. */
-export async function approveReturn(returnId: string, actorId = 'system') {
+/** PendingAction record that holds the credit note of an approved return (no schema change) */
+export const CREDIT_NOTE = 'CREDIT_NOTE';
+/** maker-checker request to refund an online (gateway) payment */
+export const PAYMENT_REFUND = 'PAYMENT_REFUND';
+/** Online gateways whose payment can be refunded back to the card / UPI */
+export const ONLINE_GATEWAYS = ['RAZORPAY'];
+
+/** Credit note number per financial year: CN/2026-27/000001 */
+async function nextCreditNoteNo(tx: Prisma.TransactionClient) {
+  const { y, m } = istParts();
+  const fy = m >= 4 ? y : y - 1;
+  const label = `${fy}-${String((fy + 1) % 100).padStart(2, '0')}`;
+  return `CN/${label}/${String(await nextCounter(tx, `credit_note_${label}`, 1)).padStart(6, '0')}`;
+}
+
+/**
+ * Approve a return.
+ *  refundTo ORIGINAL (default): an online payment is refunded to the card / UPI through the gateway — a refund request is
+ *  raised and a SECOND staff member approves it (Finance → Online payments). BILLING: the money goes to the Billing wallet.
+ *  Billing-wallet payments always go back to the Billing wallet. A credit note is issued.
+ */
+export async function approveReturn(returnId: string, actorId = 'system', refundTo: 'ORIGINAL' | 'BILLING' = 'ORIGINAL') {
   const posting = await prisma.$transaction(async (tx) => {
     const rr = await tx.returnRequest.findUnique({ where: { id: returnId }, include: { order: true } });
     if (!rr) throw notFound('Return request');
@@ -191,7 +245,21 @@ export async function approveReturn(returnId: string, actorId = 'system') {
     // paid from the Billing wallet → the refund goes back to the Billing wallet (never to the income wallet, never to a bank)
     const billingPaid = await tx.payment.findMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: BILLING_GATEWAY } });
     for (const p of billingPaid) await creditBilling(tx, order.memberId!, p.amount, 'ORDER_REFUND', returnId, `Refund for returned order ${order.orderNo}`);
-    await tx.payment.updateMany({ where: { orderId: order.id, status: 'SUCCESS' }, data: { status: 'REFUNDED' } });
+    const online = await tx.payment.findMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: { in: ONLINE_GATEWAYS } } });
+    for (const p of online) {
+      const raw = (p.raw as Record<string, unknown>) ?? {};
+      if (refundTo === 'BILLING') {
+        await creditBilling(tx, order.memberId!, p.amount, 'ORDER_REFUND', returnId, `Refund for returned order ${order.orderNo}`);
+        await tx.payment.update({ where: { id: p.id }, data: { status: 'REFUNDED', raw: { ...raw, refundedTo: 'BILLING_WALLET', refundedAt: new Date().toISOString(), refundedBy: actorId } } });
+      } else {
+        // stays SUCCESS until the gateway refund is approved by a second person and done
+        await tx.payment.update({ where: { id: p.id }, data: { raw: { ...raw, needsRefund: true, refundReason: `Return of order ${order.orderNo}` } } });
+        await tx.pendingAction.create({ data: { action: PAYMENT_REFUND, entity: 'Payment', entityId: p.id, requestedBy: actorId, payload: { amount: p.amount.toString(), orderId: order.id, orderNo: order.orderNo, reason: `Return of order ${order.orderNo}`, source: 'RETURN', returnId } } });
+      }
+    }
+    await tx.payment.updateMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: { notIn: ONLINE_GATEWAYS } }, data: { status: 'REFUNDED' } });
+    const cn = await nextCreditNoteNo(tx);
+    await tx.pendingAction.create({ data: { action: CREDIT_NOTE, entity: 'ReturnRequest', entityId: returnId, requestedBy: actorId, decidedBy: actorId, status: 'APPROVED', decidedAt: new Date(), payload: { creditNoteNo: cn, orderId: order.id, orderNo: order.orderNo, invoiceNo: order.invoiceNo, amount: order.grandTotal.toString(), date: new Date().toISOString(), refundTo } } });
     const items = await tx.orderItem.findMany({ where: { orderId: order.id } });
     if (order.franchiseId) await franchiseReturnStockIn(tx, { id: order.id, franchiseId: order.franchiseId, orderNo: order.orderNo }, items, actorId);
     else for (const it of items) await tx.product.update({ where: { id: it.productId }, data: { stock: { increment: it.qty } } });
