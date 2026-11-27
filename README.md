@@ -146,7 +146,7 @@ Notes:
   - A webhook catches payments where the member closed the page, and an order is never paid twice.
   - Money for a cancelled order, a second payment or a wrong amount is put in Finance → **Online payments → To check**.
   - Refunds to the card / UPI need a second staff member.
-- **Demo payments:** the server refuses to start with `NODE_ENV=production` and `DEMO_PAYMENTS=true`.
+- **Demo payments:** with `DEMO_PAYMENTS=true` and `PAYMENT_GATEWAY=demo` (the defaults) "Pay now" is the demo button — orders are marked paid **without taking money**, also on the live site. The server log and the Online payments page show a warning. Switch to Razorpay when the account is ready.
 - **GST invoices:**
   - GST is worked out per product.
   - Buyer in the company's state → CGST + SGST; another state → IGST.
@@ -155,7 +155,7 @@ Notes:
   - A credit note (`CN/2026-27/…`) is issued for every approved return.
 - **Unpaid orders** older than 7 days are cancelled once a day (Plan settings; 0 = never). The member sees the reason.
 - No database change. Office details are kept on `Payment.raw`, and credit notes and refund requests as `PendingAction` records.
-- Render: set `DEMO_PAYMENTS=false`, `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`. Webhook URL: `https://<your-site>/api/v1/payments/razorpay/webhook` (events `payment.captured`, `order.paid`, `payment.failed`).
+- Render, when Razorpay is ready: set `DEMO_PAYMENTS=false`, `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`. Webhook URL: `https://<your-site>/api/v1/payments/razorpay/webhook` (events `payment.captured`, `order.paid`, `payment.failed`).
 
 ### Daily royalty (Plan settings → **Daily royalty**; Admin → Finance → **Daily royalty**)
 - Rule: every IST day, **10 % of the company's turnover** makes a pool. Every distributor who has sponsored **2 direct IDs** shares it **equally**. Example: Ram has 2 directs, turnover ₹10,000 → pool ₹1,000. Ram alone → ₹1,000; 4 qualifiers → ₹250 each. Paise are rounded down.

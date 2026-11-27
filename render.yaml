@@ -36,9 +36,9 @@ services:
       - key: COOKIE_SAMESITE
         value: lax
       - key: DEMO_PAYMENTS
-        value: "false"    # never true on the live site (the server refuses to start)
+        value: "true"     # demo "Pay now": orders are marked paid WITHOUT taking money
       - key: PAYMENT_GATEWAY
-        value: razorpay   # live online "Pay now"; set the three keys below in the dashboard
+        value: demo       # later: razorpay (+ the three keys below, and DEMO_PAYMENTS=false)
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET

@@ -52,15 +52,10 @@ const schema = z.object({
   ENCRYPTION_SECRET: z.string().min(8),
   UPLOAD_DIR: z.string().default('uploads'),
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
-  /** DEMO "Pay now" marks an order paid WITHOUT taking money. Never true on the live site. */
+  /** DEMO "Pay now" marks an order paid WITHOUT taking money (works when PAYMENT_GATEWAY=demo). */
   DEMO_PAYMENTS: z
     .string()
     .default('true')
-    .transform((v) => v.trim().toLowerCase() === 'true'),
-  /** Only for a staging copy that runs with NODE_ENV=production: allow DEMO_PAYMENTS=true anyway */
-  ALLOW_DEMO_PAYMENTS_IN_PRODUCTION: z
-    .string()
-    .default('false')
     .transform((v) => v.trim().toLowerCase() === 'true'),
 
   // ---- Online payment gateway (members' "Pay now") ----
@@ -115,12 +110,10 @@ if (!parsed.success) {
 }
 export const env = parsed.data;
 
-// Safety: the demo "Pay now" gives IDs and products away for free — refuse to run it on the live site.
-if (env.NODE_ENV === 'production' && env.DEMO_PAYMENTS && !env.ALLOW_DEMO_PAYMENTS_IN_PRODUCTION) {
-  console.error('\n❌ DEMO_PAYMENTS=true is not allowed when NODE_ENV=production: the demo "Pay now" marks orders paid without taking any money.');
-  console.error('   Fix: set DEMO_PAYMENTS=false (Render → Backend → Environment). For live online payments also set PAYMENT_GATEWAY=razorpay and the Razorpay keys.');
-  console.error('   (Only for a test copy: ALLOW_DEMO_PAYMENTS_IN_PRODUCTION=true lets it start anyway.)\n');
-  process.exit(1);
+// Demo "Pay now" marks orders paid WITHOUT taking money. Allowed on the live site (owner's choice), but always warned about.
+if (env.DEMO_PAYMENTS && env.PAYMENT_GATEWAY === 'demo') {
+  console.warn(`⚠️  DEMO PAYMENTS ARE ON${env.NODE_ENV === 'production' ? ' ON THE LIVE SITE' : ''}: "Pay now" marks orders paid without taking any money.`);
+  console.warn('   Check every demo-paid order (Admin → Orders, payment "Demo"). For real online payment set PAYMENT_GATEWAY=razorpay + the Razorpay keys, and DEMO_PAYMENTS=false.');
 }
 if (env.PAYMENT_GATEWAY === 'razorpay' && (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET)) {
   console.warn('⚠️  PAYMENT_GATEWAY=razorpay but RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are empty — online "Pay now" is switched off until they are set.');

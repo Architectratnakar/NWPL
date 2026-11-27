@@ -15,7 +15,8 @@ export default function OnlinePayments() {
   return (
     <div>
       <PageHeader icon={<CreditCard className="h-5 w-5" />} title="Online payments" subtitle="Members' “Pay now” through Razorpay — payments, money to give back, and refund approvals" />
-      {head && !head.gatewayOn && <div className="mb-4"><Callout tone="warn" title="Online payment is not switched on">Set PAYMENT_GATEWAY=razorpay and the Razorpay keys on the server (Render → Environment). Until then members pay from their Billing wallet.</Callout></div>}
+      {head?.demoOn && <div className="mb-4"><Callout tone="danger" title="Demo payments are ON">Members' “Pay now” marks orders paid <b>without taking any money</b>. Those orders show payment “Demo” in Admin → Orders — check them. Switch to Razorpay (PAYMENT_GATEWAY=razorpay, the keys, DEMO_PAYMENTS=false) for real online payment.</Callout></div>}
+      {head && !head.gatewayOn && !head.demoOn && <div className="mb-4"><Callout tone="warn" title="Online payment is not switched on">Set PAYMENT_GATEWAY=razorpay and the Razorpay keys on the server (Render → Environment). Until then members pay from their Billing wallet.</Callout></div>}
       <Tabs value={tab} onChange={setTab} tabs={[{ value: 'all', label: 'All online payments' }, { value: 'check', label: 'To check / refund', count: head?.toCheck }, { value: 'refunds', label: 'Refund approvals', count: waiting?.length }]} />
       {tab === 'refunds' ? <Refunds /> : <PaymentList toCheck={tab === 'check'} />}
     </div>

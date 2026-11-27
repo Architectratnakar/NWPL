@@ -172,7 +172,7 @@ export function AdminOrders() {
           { key: 'member', header: 'Distributor', render: (r: any) => <div><p>{r.member?.fullName}</p><p className="text-xs text-brand-700">{r.member?.distributorCode}</p></div> },
           { key: 'type', header: 'Type', render: (r: any) => <Badge>{r.type}</Badge> },
           { key: 'grandTotal', header: 'Amount', align: 'right', render: (r: any) => <div><b>{inr(r.grandTotal)}</b><p className="text-xs text-slate-500">{bv(r.bvTotal)} BV</p></div> },
-          { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.invoiceNo && <button className="link mt-1 block text-[11px]" onClick={() => openAuthed(`/orders/${r.id}/invoice`)}>{r.invoiceNo}</button>}</div> },
+          { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.payments?.some((p: any) => p.gateway === 'DEMO') && <Badge className="ml-1" status="PENDING">Demo paid</Badge>}{r.invoiceNo && <button className="link mt-1 block text-[11px]" onClick={() => openAuthed(`/orders/${r.id}/invoice`)}>{r.invoiceNo}</button>}</div> },
           { key: 'a', header: '', align: 'right', render: (r: any) => canOps && <div className="flex justify-end gap-1">
             {r.status === 'PENDING_PAYMENT' && <><Button size="sm" variant="secondary" onClick={() => { setPay(emptyPay()); setMarkPaid(r); }}>Mark paid</Button><Button size="sm" variant="ghost" onClick={() => { setWhy(''); setCancel(r); }}>Cancel</Button></>}
             {['INVOICED', 'PAID'].includes(r.status) && <Button size="sm" variant="secondary" loading={busy === r.id + 'SHIPPED'} onClick={() => move(r.id, 'SHIPPED')}>Ship</Button>}

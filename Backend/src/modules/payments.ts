@@ -98,7 +98,7 @@ adminPayments.get('/', {
       return;
     }
     const toCheck = await prisma.payment.count({ where: { gateway: GATEWAY, status: 'SUCCESS', raw: { path: ['needsRefund'], equals: true } } });
-    res.json({ data: { items: items.map((i) => ({ ...i, refundRequestId: pend.get(i.id) ?? null })), total, page: query.page, pageSize: query.pageSize, counts, toCheck, gatewayOn: !!getGateway() } });
+    res.json({ data: { items: items.map((i) => ({ ...i, refundRequestId: pend.get(i.id) ?? null })), total, page: query.page, pageSize: query.pageSize, counts, toCheck, gatewayOn: !!getGateway(), demoOn: paymentConfig().online === 'DEMO' } });
   },
 });
 
