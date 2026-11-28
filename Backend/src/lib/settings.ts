@@ -13,8 +13,12 @@ export interface PlanSettings {
   fund: { companyAccount: FundCompanyAccount };
   /** Seller details printed on every GST invoice (Plan settings → Company & invoice) */
   company: CompanySettings;
-  /** Orders: unpaid orders older than this many days are cancelled by the daily job (0 = never) */
-  orders: { autoCancelUnpaidDays: number };
+  /**
+   * Orders: unpaid orders older than autoCancelUnpaidDays are cancelled by the daily job (0 = never).
+   * buyForOthers: a member may place an order for another member's ID, paid from their own Billing wallet —
+   * ANY member, only their DOWNLINE (placement team or own directs), or OFF.
+   */
+  orders: { autoCancelUnpaidDays: number; buyForOthers: 'ANY' | 'DOWNLINE' | 'OFF' };
   placement: { mode: string };
   coolingOffDays: number;
   payoutAlertPercent: number;
@@ -143,7 +147,7 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   withdrawal: { minAmount: 500, maxAmount: 50000, allowedDays: ['MON', 'THU'], enforceDays: false },
   fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
   company: DEFAULT_COMPANY,
-  orders: { autoCancelUnpaidDays: 7 },
+  orders: { autoCancelUnpaidDays: 7, buyForOthers: 'ANY' },
   placement: { mode: 'SPONSOR_CHOOSES_SIDE_EXTREME' },
   coolingOffDays: 30,
   payoutAlertPercent: 50,

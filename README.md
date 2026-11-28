@@ -132,6 +132,16 @@ Notes:
 
 ## New in November 2026
 
+### Shop for another member (member menu → **Shop for Others**)
+- A distributor enters another distributor's ID and sees the name, masked mobile, status and package. No wallet or address details are shown.
+- They can **activate (joining)**, **upgrade** or **repurchase** for that ID and pay from their **own Billing wallet**. The Income wallet is never used.
+- The order, the invoice, the BV, the activation and the income belong to the other member. The invoice says "ordered and paid by …".
+- Delivery goes to the other member's address or to the buyer's own address.
+- The order is paid in one step and a double click makes one order. If the order is returned, the money goes back to the **buyer's** Billing wallet.
+- The member sees "Paid by …" on My orders. The buyer has the tab "Orders I paid for others", and Admin → Orders shows who paid.
+- Plan settings → "Members can shop for other members": **For any member** (default), **Only for their own team**, or **Off**.
+- No database change.
+
 ### Billing (office counter · live online "Pay now" · GST invoices)
 - **Billing counter** (Admin → Finance → Billing counter, Super Admin + Finance). Enter a distributor ID, then choose:
   - the bill type: joining / upgrade / repurchase / retail (types that aren't allowed show why);

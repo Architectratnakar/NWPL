@@ -1,0 +1,162 @@
+/**
+ * "Shop for another member": a distributor places an order for ANOTHER distributor's ID and pays it from
+ * their OWN Billing wallet (never the Income wallet).
+ *
+ *  - The order belongs to the other member: BV, activation / upgrade and income are theirs; the invoice is billed to them.
+ *  - The payer's Billing wallet is debited in the same transaction that pays the order (markOrderPaid).
+ *  - The Payment remembers who paid (Payment.raw.payerMemberId) — a return refunds the PAYER's Billing wallet.
+ *  - Plan settings → orders.buyForOthers: ANY member, only the DOWNLINE (placement team or own directs), or OFF.
+ *  - Double-click safe: the same orderKey twice returns the first order.
+ */
+import type { Request } from 'express';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../lib/prisma';
+import { badRequest, forbidden, notFound } from '../lib/http';
+import { audit } from '../lib/audit';
+import { getSettings } from '../lib/settings';
+import { findState } from '../lib/gst';
+import { BILLING_GATEWAY, createOrder, markOrderPaid } from './orders';
+import { debitBilling } from './wallet';
+import { isInDownline } from './members';
+import { allowedTypes, quoteBill, type BillType } from './officeBilling';
+
+export const SHOP_FOR_SOURCE = 'MEMBER_FOR_OTHER';
+const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
+const maskMobile = (m: string) => (m.length >= 4 ? `${'•'.repeat(Math.max(0, m.length - 4))}${m.slice(-4)}` : m);
+const ref = (key: string) => `PAYFOR-${key}`;
+
+async function payerOf(payerId: string) {
+  const p = await prisma.member.findUnique({ where: { id: payerId }, include: { wallet: { select: { billingBalance: true } }, user: { select: { mobile: true } } } });
+  if (!p) throw notFound('Your distributor account');
+  if (p.status === 'BLOCKED' || p.status === 'TERMINATED') throw forbidden(`Your ID is ${p.status.toLowerCase()} — you cannot shop for other members`);
+  return p;
+}
+
+/** The other member, as the payer may see them (no wallet, no full mobile, no address) */
+export async function lookupForPayer(payerId: string, code: string) {
+  const { values: s } = await getSettings();
+  const mode = s.orders?.buyForOthers ?? 'ANY';
+  if (mode === 'OFF') throw forbidden('Shopping for other members is switched off by the company');
+  const payer = await payerOf(payerId);
+  const c = code.trim().toUpperCase();
+  if (c === payer.distributorCode) throw badRequest('This is your own ID — use Shop or Activate for your own orders');
+  const m = await prisma.member.findUnique({ where: { distributorCode: c }, include: { user: { select: { mobile: true } } } });
+  if (!m) throw notFound(`Distributor ${c}`);
+  if (!m.parentId && !m.sponsorId) throw badRequest('Orders cannot be placed for the Company ID');
+  const inTeam = m.sponsorId === payer.id || (await isInDownline(payer.id, m.id));
+  if (mode === 'DOWNLINE' && !inTeam) throw forbidden(`${c} is not in your team. You can shop only for members of your own team.`);
+  const blocked = m.status === 'BLOCKED' || m.status === 'TERMINATED';
+  const addr = (m.address ?? {}) as Record<string, string>;
+  return {
+    id: m.id, code: m.distributorCode, name: m.fullName, mobile: maskMobile(m.user.mobile), status: m.status, packageTier: m.packageTier, blocked, inMyTeam: inTeam,
+    city: addr.city ?? null, state: findState(addr.state)?.name ?? addr.state ?? null, hasAddress: !!(addr.line1 && addr.city && addr.pincode),
+    types: allowedTypes(m).map((t) => (t.type === 'RETAIL' ? { ...t, allowed: false, reason: 'Retail is not offered here' } : t)),
+    myBillingBalance: payer.wallet?.billingBalance ?? D(0),
+  };
+}
+
+export interface ShopForInput {
+  distributorCode: string;
+  type: BillType;
+  items?: { productId: number; qty: number }[];
+  packageCode?: string;
+  /** MEMBER = to the other member's address (or their pick-up), ME = to my own address */
+  deliverTo: 'MEMBER' | 'ME';
+}
+
+/** Totals for the payer's screen — same calculation as the order + invoice */
+export async function quoteForPayer(payerId: string, input: ShopForInput) {
+  const m = await lookupForPayer(payerId, input.distributorCode);
+  const payer = await payerOf(payerId);
+  const myState = ((payer.address ?? {}) as Record<string, string>).state;
+  const q = await quoteBill({ distributorCode: m.code, type: input.type, items: input.items, packageCode: input.packageCode, deliveryState: input.deliverTo === 'ME' ? myState : undefined });
+  const total = q.totals?.grandTotal ?? D(0);
+  return {
+    member: { code: m.code, name: m.name }, lines: q.lines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, gstRate: l.gstRate, gross: l.gross })),
+    totals: q.totals, placeOfSupply: q.placeOfSupply, interState: q.interState, warnings: q.warnings,
+    myBillingBalance: payer.wallet?.billingBalance ?? D(0), enough: D(payer.wallet?.billingBalance ?? 0).gte(total),
+  };
+}
+
+const orderView = (key: string) =>
+  prisma.payment.findUnique({ where: { gatewayRef: ref(key) }, select: { orderId: true } }).then((p) =>
+    p ? prisma.order.findUnique({ where: { id: p.orderId }, include: { items: { include: { product: { select: { name: true } } } }, member: { select: { distributorCode: true, fullName: true } } } }) : null,
+  );
+
+/** Create + pay the order for the other member from MY Billing wallet, in one step */
+export async function placeOrderFor(payerId: string, input: ShopForInput & { orderKey: string }, req: Request) {
+  const again = await orderView(input.orderKey);
+  if (again) return { order: again, duplicate: true };
+  const m = await lookupForPayer(payerId, input.distributorCode);
+  if (m.blocked) throw badRequest(`${m.code} is ${m.status.toLowerCase()} — orders cannot be placed for this ID`);
+  const t = m.types.find((x) => x.type === input.type);
+  if (!t?.allowed) throw badRequest(`${input.type.toLowerCase()} is not possible for ${m.code}: ${t?.reason}`);
+  if (input.type === 'REPURCHASE' && !input.items?.length) throw badRequest('Add at least one product');
+  if ((input.type === 'JOINING' || input.type === 'UPGRADE') && !input.packageCode) throw badRequest('Choose a package');
+  const payer = await payerOf(payerId);
+  const q = await quoteForPayer(payerId, input);
+  if (q.warnings.length) throw badRequest(q.warnings.join('; '));
+  if (!q.totals) throw badRequest('Nothing to order');
+  if (!q.enough) throw badRequest(`Not enough money in your Billing wallet: ₹${q.totals.grandTotal} needed, ₹${q.myBillingBalance} available. Add fund first.`);
+
+  // where the goods go
+  const member = await prisma.member.findUniqueOrThrow({ where: { id: m.id }, include: { user: { select: { mobile: true } } } });
+  const to = input.deliverTo === 'ME' ? payer : member;
+  const a = (to.address ?? {}) as Record<string, string>;
+  const shipping: Record<string, unknown> = a.line1
+    ? { mode: 'COURIER', name: to.fullName, phone: to.user.mobile, line1: a.line1, line2: a.line2, city: a.city, state: a.state, pincode: a.pincode, deliverTo: input.deliverTo }
+    : { deliverTo: input.deliverTo };
+  shipping.orderedBy = `${payer.fullName} (${payer.distributorCode})`;
+
+  const started = Date.now();
+  const order = await createOrder({ memberId: m.id, type: input.type, items: input.items, packageCode: input.packageCode, shipping });
+  const isNew = order.createdAt.getTime() >= started - 1000;
+  if (!isNew) await prisma.order.update({ where: { id: order.id }, data: { shipping: shipping as Prisma.InputJsonValue } }); // their own unpaid joining order is re-used
+  const raw = { source: SHOP_FOR_SOURCE, payerMemberId: payer.id, payerCode: payer.distributorCode, payerName: payer.fullName, orderKey: input.orderKey, deliverTo: input.deliverTo };
+  try {
+    const paid = await markOrderPaid(order.id, BILLING_GATEWAY, ref(input.orderKey), payer.userId, {
+      raw,
+      strictStock: true,
+      inTx: (tx, o) => debitBilling(tx, payer.id, o.grandTotal, 'ORDER_PAY', o.id, `Order ${o.orderNo} for ${m.code} (${m.name}) paid from your Billing wallet`),
+    });
+    if (!paid?.payments.some((p) => p.gatewayRef === ref(input.orderKey) && p.status === 'SUCCESS')) {
+      const first = await orderView(input.orderKey);
+      if (first) return { order: first, duplicate: true };
+      throw badRequest(`Order ${order.orderNo} was just paid or changed — refresh the page`);
+    }
+    await audit(req, 'ORDER.PAID_FOR_OTHER', 'Order', order.id, undefined, { payer: payer.distributorCode, member: m.code, type: input.type, total: order.grandTotal, bv: order.bvTotal, deliverTo: input.deliverTo });
+    await audit(req, 'WALLET.BILLING_SPEND', 'Member', payer.id, undefined, { orderId: order.id, orderNo: order.orderNo, amount: order.grandTotal, forMember: m.code });
+    return { order: (await orderView(input.orderKey))!, duplicate: false };
+  } catch (e) {
+    if (isNew) await prisma.order.updateMany({ where: { id: order.id, status: 'PENDING_PAYMENT' }, data: { status: 'CANCELLED' } });
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const first = await orderView(input.orderKey);
+      if (first) return { order: first, duplicate: true };
+    }
+    throw e;
+  }
+}
+
+/** Orders I paid for other members */
+export async function myOrdersForOthers(payerId: string, page: number, pageSize: number) {
+  const where: Prisma.PaymentWhereInput = { gateway: BILLING_GATEWAY, AND: [{ raw: { path: ['source'], equals: SHOP_FOR_SOURCE } }, { raw: { path: ['payerMemberId'], equals: payerId } }] };
+  const [rows, total, sum] = await Promise.all([
+    prisma.payment.findMany({
+      where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize,
+      include: { order: { select: { id: true, orderNo: true, invoiceNo: true, type: true, status: true, grandTotal: true, bvTotal: true, paidAt: true, member: { select: { distributorCode: true, fullName: true } } } } },
+    }),
+    prisma.payment.count({ where }),
+    prisma.payment.aggregate({ where: { ...where, status: 'SUCCESS' }, _sum: { amount: true } }),
+  ]);
+  return {
+    items: rows.map((p) => ({ paymentId: p.id, paymentStatus: p.status, amount: p.amount, ...p.order, memberCode: p.order.member?.distributorCode, memberName: p.order.member?.fullName, deliverTo: (p.raw as Record<string, string>)?.deliverTo })),
+    total, page, pageSize, totalSpent: sum._sum.amount ?? D(0),
+  };
+}
+
+/** The member who paid an order for someone else (null = the member paid it themselves / another way) */
+export async function payerOfOrder(orderId: string) {
+  const p = await prisma.payment.findFirst({ where: { orderId, gateway: BILLING_GATEWAY, raw: { path: ['source'], equals: SHOP_FOR_SOURCE } }, select: { raw: true } });
+  const raw = (p?.raw ?? null) as Record<string, string> | null;
+  return raw ? { memberId: raw.payerMemberId, code: raw.payerCode, name: raw.payerName } : null;
+}

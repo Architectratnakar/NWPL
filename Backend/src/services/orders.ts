@@ -244,7 +244,11 @@ export async function approveReturn(returnId: string, actorId = 'system', refund
     await tx.order.update({ where: { id: order.id }, data: { status: 'RETURNED' } });
     // paid from the Billing wallet → the refund goes back to the Billing wallet (never to the income wallet, never to a bank)
     const billingPaid = await tx.payment.findMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: BILLING_GATEWAY } });
-    for (const p of billingPaid) await creditBilling(tx, order.memberId!, p.amount, 'ORDER_REFUND', returnId, `Refund for returned order ${order.orderNo}`);
+    for (const p of billingPaid) {
+      // an order bought FOR this member by another member goes back to the member who paid
+      const payer = (p.raw as Record<string, string> | null)?.payerMemberId;
+      await creditBilling(tx, payer ?? order.memberId!, p.amount, 'ORDER_REFUND', returnId, payer ? `Refund for returned order ${order.orderNo} (you bought it for another member)` : `Refund for returned order ${order.orderNo}`);
+    }
     const online = await tx.payment.findMany({ where: { orderId: order.id, status: 'SUCCESS', gateway: { in: ONLINE_GATEWAYS } } });
     for (const p of online) {
       const raw = (p.raw as Record<string, unknown>) ?? {};

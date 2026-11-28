@@ -8,7 +8,7 @@ import { bv, date, dateTime, inr } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
 import PayModal, { type OrderLite } from './PayModal';
 
-interface Order extends OrderLite { status: string; invoiceNo: string | null; createdAt: string; paidAt: string | null; returns: { status: string }[]; _count: { items: number }; cancelReason?: string | null; cancelledBy?: string | null }
+interface Order extends OrderLite { status: string; invoiceNo: string | null; createdAt: string; paidAt: string | null; returns: { status: string }[]; _count: { items: number }; cancelReason?: string | null; cancelledBy?: string | null; paidBy?: { code: string; name: string } | null }
 
 export default function Orders() {
   const [type, setType] = useState('');
@@ -57,7 +57,7 @@ export default function Orders() {
             { key: 'type', header: 'Type', render: (r) => <Badge>{r.type}</Badge> },
             { key: 'total', header: 'Amount', align: 'right', render: (r) => <b>{inr(r.grandTotal)}</b> },
             { key: 'bv', header: 'BV', align: 'right', render: (r) => bv(r.bvTotal) },
-            { key: 'status', header: 'Status', render: (r) => <div><div className="flex gap-1"><Badge status={r.status} />{r.returns[0] && <Badge status={r.returns[0].status}>Return {r.returns[0].status.toLowerCase()}</Badge>}</div>{r.status === 'CANCELLED' && r.cancelReason && <p className="mt-1 max-w-[220px] whitespace-normal text-[11px] text-slate-500">{r.cancelledBy === 'SYSTEM' ? 'Auto: ' : ''}{r.cancelReason}</p>}</div> },
+            { key: 'status', header: 'Status', render: (r) => <div><div className="flex gap-1"><Badge status={r.status} />{r.returns[0] && <Badge status={r.returns[0].status}>Return {r.returns[0].status.toLowerCase()}</Badge>}</div>{r.paidBy && <p className="mt-1 text-[11px] text-brand-700">Paid by {r.paidBy.name} ({r.paidBy.code})</p>}{r.status === 'CANCELLED' && r.cancelReason && <p className="mt-1 max-w-[220px] whitespace-normal text-[11px] text-slate-500">{r.cancelledBy === 'SYSTEM' ? 'Auto: ' : ''}{r.cancelReason}</p>}</div> },
             { key: 'inv', header: 'Invoice', render: (r) => r.invoiceNo ? <button className="link text-xs" onClick={(e) => { e.stopPropagation(); openAuthed(`/orders/${r.id}/invoice`); }}>{r.invoiceNo}</button>
                 : r.status === 'PENDING_PAYMENT' ? (
                   <div className="flex gap-1">
@@ -101,7 +101,7 @@ function OrderDetail({ id, onClose }: { id: string; onClose: () => void }) {
       </>}>
       {o && (
         <div className="space-y-5">
-          <KeyValue cols={3} items={[['Type', o.type], ['Status', <Badge key="s" status={o.status} />], ['Invoice', o.invoiceNo ?? '—'], ['Placed', dateTime(o.createdAt)], ['Paid', dateTime(o.paidAt)], ['Payment', payLabel(o.payments.find((p: { status: string }) => p.status !== 'CREATED' && p.status !== 'FAILED')?.gateway)]]} />
+          <KeyValue cols={3} items={[['Type', o.type], ['Status', <Badge key="s" status={o.status} />], ['Invoice', o.invoiceNo ?? '—'], ['Placed', dateTime(o.createdAt)], ['Paid', dateTime(o.paidAt)], ['Payment', o.paidBy ? `Paid by ${o.paidBy.name} (${o.paidBy.code}) from their Billing wallet` : payLabel(o.payments.find((p: { status: string }) => p.status !== 'CREATED' && p.status !== 'FAILED')?.gateway)]]} />
           <div className="overflow-hidden rounded-xl border border-slate-200">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50"><tr><th className="th">Product</th><th className="th text-right">Qty</th><th className="th text-right">Rate</th><th className="th text-right">BV</th></tr></thead>

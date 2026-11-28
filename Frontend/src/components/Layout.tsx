@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import {
   Award, BadgeCheck, BarChart3, Boxes, ClipboardList, FileClock, FileText, GitFork, HandCoins, Headphones, IdCard, LayoutDashboard,
   LogOut, Menu, Package, PackageCheck, Presentation, RotateCcw, Settings2, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, UserCog,
-  Users, Wallet, X, Zap, Network, Languages, IndianRupee, Layers, Store, Receipt, UserRound, WalletCards, Landmark, PlusCircle, Crown, Calculator, CreditCard } from 'lucide-react';
+  Users, Wallet, X, Zap, Network, Languages, IndianRupee, Layers, Store, Receipt, UserRound, WalletCards, Landmark, PlusCircle, Crown, Calculator, CreditCard, Gift } from 'lucide-react';
 import { useAuth, type SessionUser } from '@/auth/AuthContext';
 import { useT, type TKey } from '@/i18n';
 import { Avatar, Badge } from './ui';
@@ -16,7 +16,7 @@ const I = 'h-[18px] w-[18px]';
 const memberNav: NavGroup[] = [
   { label: 'dashboard', items: [{ to: '/app', label: 'dashboard', icon: <LayoutDashboard className={I} /> }, { to: '/app/activate', label: 'activate', icon: <Zap className={I} /> }] },
   { label: 'network', items: [{ to: '/app/genealogy', label: 'genealogy', icon: <GitFork className={I} /> }, { to: '/app/team', label: 'team', icon: <Users className={I} /> }] },
-  { label: 'commerce', items: [{ to: '/app/shop', label: 'shop', icon: <ShoppingBag className={I} /> }, { to: '/app/orders', label: 'orders', icon: <Package className={I} /> }] },
+  { label: 'commerce', items: [{ to: '/app/shop', label: 'shop', icon: <ShoppingBag className={I} /> }, { to: '/app/shop-for', label: 'shopFor', icon: <Gift className={I} /> }, { to: '/app/orders', label: 'orders', icon: <Package className={I} /> }] },
   { label: 'earnings', items: [{ to: '/app/income', label: 'income', icon: <BarChart3 className={I} /> }, { to: '/app/autopool', label: 'autopool', icon: <Layers className={I} /> }, { to: '/app/wallet', label: 'wallet', icon: <Wallet className={I} /> }, { to: '/app/add-fund', label: 'addFund', icon: <PlusCircle className={I} /> }, { to: '/app/ranks', label: 'ranks', icon: <Award className={I} /> }] },
   { label: 'franchise', items: [{ to: '/franchise', label: 'franchisePanel', icon: <Store className={I} />, roles: ['FRANCHISE'] }] },
   { label: 'account', items: [{ to: '/app/kyc', label: 'kyc', icon: <BadgeCheck className={I} /> }, { to: '/app/profile', label: 'profile', icon: <IdCard className={I} /> }, { to: '/app/support', label: 'support', icon: <Headphones className={I} /> }, { to: '/app/plan', label: 'plan', icon: <Presentation className={I} /> }] },

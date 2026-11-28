@@ -46,6 +46,7 @@ const FundRequests = lazy(() => import('@/pages/admin/FundRequests'));
 const AdminRoyalty = lazy(() => import('@/pages/admin/Royalty'));
 const AdminBilling = lazy(() => import('@/pages/admin/Billing'));
 const OnlinePayments = lazy(() => import('@/pages/admin/OnlinePayments'));
+const ShopFor = lazy(() => import('@/pages/member/ShopFor'));
 const AddFund = lazy(() => import('@/pages/member/AddFund'));
 const AdminAutopool = lazy(() => import('@/pages/admin/Autopool'));
 const FranchiseList = lazy(() => import('@/pages/admin/Franchises').then((m) => ({ default: m.FranchiseList })));
@@ -111,6 +112,7 @@ export default function App() {
         <Route path="income" element={<S><Income /></S>} />
         <Route path="wallet" element={<S><Wallet /></S>} />
         <Route path="add-fund" element={<S><AddFund /></S>} />
+        <Route path="shop-for" element={<S><ShopFor /></S>} />
         <Route path="ranks" element={<S><Ranks /></S>} />
         <Route path="kyc" element={<S><Kyc /></S>} />
         <Route path="profile" element={<S><Profile /></S>} />

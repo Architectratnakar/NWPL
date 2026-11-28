@@ -35,6 +35,7 @@ import * as autopool from './modules/autopool';
 import * as franchise from './modules/franchise';
 import { billing } from './modules/admin/billing';
 import { payments, adminPayments } from './modules/payments';
+import { shopFor } from './modules/shopFor';
 
 export function createApp() {
   const app = express();
@@ -64,7 +65,7 @@ export function createApp() {
     adminCore.dashboard, adminCore.users, adminCore.members, adminCore.kyc, adminCore.auditLog,
     adminCommerce.products, adminCommerce.packages, adminCommerce.ranks, adminCommerce.orders, adminCommerce.returns,
     adminMoney.closings, adminMoney.withdrawals, adminMoney.settings, adminMoney.reports, adminMoney.tickets,
-    adminIncome.income, walletAdjust, fundRequests, royalty, billing, payments, adminPayments,
+    adminIncome.income, walletAdjust, fundRequests, royalty, billing, payments, adminPayments, shopFor,
     autopool.admin, autopool.member,
     franchise.admin, franchise.panel,
   ];

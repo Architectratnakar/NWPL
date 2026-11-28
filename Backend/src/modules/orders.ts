@@ -9,6 +9,7 @@ import { creditNoteFor, renderCreditNote, renderInvoice } from '../services/invo
 import { reportFailure, startOnlinePayment, verifyCheckout } from '../services/payments';
 import { audit } from '../lib/audit';
 import { cancelOrder, deleteOrder } from '../services/orderRemove';
+import { payerOfOrder } from '../services/shopFor';
 
 const m = createModule('/orders', 'Orders');
 
@@ -81,7 +82,7 @@ m.get('/my', {
     const memberId = memberOnly(user);
     const where = { memberId, type: query.type, ...(query.showCancelled ? {} : { status: { not: 'CANCELLED' as const } }) };
     const [items, total, cancelled] = await Promise.all([
-      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { returns: true, _count: { select: { items: true } } } }),
+      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { returns: true, _count: { select: { items: true } }, payments: { where: { status: { in: ['SUCCESS', 'REFUNDED'] }, gateway: BILLING_GATEWAY }, select: { raw: true } } } }),
       prisma.order.count({ where }),
       prisma.order.count({ where: { memberId, type: query.type, status: 'CANCELLED' } }),
     ]);
@@ -91,7 +92,10 @@ m.get('/my', {
     const why = new Map(logs.map((l) => [l.entityId, l.after as { by?: string; reason?: string } | null]));
     const autoCancelled = await prisma.auditLog.count({ where: { action: 'ORDER.CANCEL', createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) }, entityId: { in: (await prisma.order.findMany({ where: { memberId, status: 'CANCELLED' }, select: { id: true } })).map((o) => o.id) }, after: { path: ['by'], equals: 'SYSTEM' } } });
     return {
-      items: items.map((o) => ({ ...o, cancelReason: why.get(o.id)?.reason ?? null, cancelledBy: why.get(o.id)?.by ?? null })),
+      items: items.map(({ payments, ...o }) => {
+        const by = payments.map((p) => p.raw as Record<string, string> | null).find((r) => r?.source === 'MEMBER_FOR_OTHER');
+        return { ...o, cancelReason: why.get(o.id)?.reason ?? null, cancelledBy: why.get(o.id)?.by ?? null, paidBy: by ? { code: by.payerCode, name: by.payerName } : null };
+      }),
       total, page: query.page, pageSize: query.pageSize, cancelledCount: cancelled, autoCancelledLast30Days: autoCancelled,
     };
   },
@@ -122,7 +126,8 @@ m.get('/:id', {
     const refunded = o.returns.find((r) => r.status === 'REFUNDED');
     const cn = refunded ? await creditNoteFor(refunded.id) : null;
     // never send gateway internals / staff ids to the browser: only what the member needs
-    return { ...o, payments: o.payments.map((p) => ({ id: p.id, gateway: p.gateway, amount: p.amount, status: p.status, createdAt: p.createdAt })), creditNoteNo: cn?.creditNoteNo ?? null };
+    const by = await payerOfOrder(o.id);
+    return { ...o, payments: o.payments.map((p) => ({ id: p.id, gateway: p.gateway, amount: p.amount, status: p.status, createdAt: p.createdAt })), creditNoteNo: cn?.creditNoteNo ?? null, paidBy: by ? { code: by.code, name: by.name } : null };
   },
 });
 
@@ -132,7 +137,8 @@ m.get('/:id/invoice', {
   handler: async ({ user, params, res }) => {
     const o = await prisma.order.findUnique({ where: { id: params.id } });
     if (!o) throw notFound('Order');
-    if (o.memberId !== user.memberId && !isStaff(user)) throw forbidden();
+    // the member who paid an order for someone else may open its invoice too
+    if (o.memberId !== user.memberId && !isStaff(user) && (await payerOfOrder(o.id))?.memberId !== user.memberId) throw forbidden();
     if (!o.invoiceNo) throw badRequest('Invoice is generated after payment');
     res.type('html').send(await renderInvoice(o.id));
   },

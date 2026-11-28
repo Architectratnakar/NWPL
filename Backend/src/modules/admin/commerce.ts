@@ -199,7 +199,7 @@ orders.get('/', {
       ...(query.q ? { OR: [{ orderNo: { contains: query.q.toUpperCase() } }, { invoiceNo: { contains: query.q.toUpperCase() } }, { member: { distributorCode: { contains: query.q.toUpperCase() } } }] } : {}),
     };
     const [items, total] = await Promise.all([
-      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { member: { select: { distributorCode: true, fullName: true } }, payments: { where: { status: { in: ['SUCCESS', 'REFUNDED'] } }, select: { gateway: true } } } }),
+      prisma.order.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { member: { select: { distributorCode: true, fullName: true } }, payments: { where: { status: { in: ['SUCCESS', 'REFUNDED'] } }, select: { gateway: true, raw: true } } } }),
       prisma.order.count({ where }),
     ]);
     return { items, total, page: query.page, pageSize: query.pageSize };

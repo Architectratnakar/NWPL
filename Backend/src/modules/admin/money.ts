@@ -230,6 +230,8 @@ settings.post('/', {
     if (co?.state && co.gstin && stateFromGstin(co.gstin)?.code !== findState(co.state)?.code) throw badRequest('The company state does not match the first 2 digits of the GSTIN');
     const days = Number((merged as { orders?: { autoCancelUnpaidDays?: number } }).orders?.autoCancelUnpaidDays ?? 0);
     if (!Number.isInteger(days) || days < 0 || days > 365) throw badRequest('“Cancel unpaid orders after” must be 0–365 days');
+    const bfo = (merged as { orders?: { buyForOthers?: string } }).orders?.buyForOthers;
+    if (bfo && !['ANY', 'DOWNLINE', 'OFF'].includes(bfo)) throw badRequest('“Shop for other members” must be ANY, DOWNLINE or OFF');
     const last = await prisma.planSetting.findFirst({ orderBy: { version: 'desc' } });
     const row = await prisma.planSetting.create({
       data: { version: (last?.version ?? 0) + 1, values: merged as Prisma.InputJsonValue, effectiveFrom: body.effectiveFrom ?? new Date(), createdBy: user.id },

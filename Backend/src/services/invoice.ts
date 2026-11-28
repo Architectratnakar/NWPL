@@ -31,7 +31,7 @@ export function paymentText(p?: { gateway: string; gatewayRef: string | null; ra
     case 'OFFICE_CARD': return `Card at office${ref}`;
     case 'OFFICE_BANK': return `Bank transfer${ref}${raw.paidOn ? ` · ${raw.paidOn}` : ''}`;
     case 'OFFICE_CHEQUE': return `Cheque${ref}${raw.bank ? ` · ${raw.bank}` : ''}${raw.paidOn ? ` · ${raw.paidOn}` : ''}`;
-    case 'BILLING_WALLET': return 'Billing wallet';
+    case 'BILLING_WALLET': return raw.payerCode ? `Billing wallet of ${raw.payerName} (${raw.payerCode})` : 'Billing wallet';
     case 'RAZORPAY': return `Online (Razorpay)${raw.paymentId ? ` · ${raw.paymentId}` : ''}${raw.method ? ` · ${raw.method}` : ''}`;
     case 'DEMO': return 'Demo payment (no money taken)';
     case 'CASH_FRANCHISE': return 'Cash';
@@ -82,6 +82,7 @@ export async function invoiceData(orderId: string) {
   let billedBy = 'Online';
   if (o.franchiseId) billedBy = `Franchise ${o.franchise?.name ?? ''} (${o.franchise?.code ?? ''})`;
   else if (raw.source === 'OFFICE') billedBy = `Office${raw.billedByName ? ` · ${raw.billedByName}` : ''}`;
+  else if (raw.source === 'MEMBER_FOR_OTHER') billedBy = `Online · ordered and paid by ${raw.payerName} (${raw.payerCode})`;
   else if (pay?.gateway === 'BILLING_WALLET') billedBy = 'Online · Billing wallet';
   return {
     o, pkg, company: c, seller, franchiseSells, buyer: { name: o.member?.fullName ?? '', code: o.member?.distributorCode ?? '', mobile: o.member?.user.mobile ?? '', email: o.member?.user.email ?? '', address: addrText(buyerAddr), gstin: ship.buyerGstin ?? '' },
