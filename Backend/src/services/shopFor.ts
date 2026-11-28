@@ -15,9 +15,9 @@ import { badRequest, forbidden, notFound } from '../lib/http';
 import { audit } from '../lib/audit';
 import { getSettings } from '../lib/settings';
 import { findState } from '../lib/gst';
-import { BILLING_GATEWAY, createOrder, markOrderPaid } from './orders';
+import { BILLING_GATEWAY, createOrder, markOrderPaid, packagePrice } from './orders';
 import { debitBilling } from './wallet';
-import { isInDownline } from './members';
+import { isInDownline, registerMember } from './members';
 import { allowedTypes, quoteBill, type BillType } from './officeBilling';
 
 export const SHOP_FOR_SOURCE = 'MEMBER_FOR_OTHER';
@@ -159,4 +159,62 @@ export async function payerOfOrder(orderId: string) {
   const p = await prisma.payment.findFirst({ where: { orderId, gateway: BILLING_GATEWAY, raw: { path: ['source'], equals: SHOP_FOR_SOURCE } }, select: { raw: true } });
   const raw = (p?.raw ?? null) as Record<string, string> | null;
   return raw ? { memberId: raw.payerMemberId, code: raw.payerCode, name: raw.payerName } : null;
+}
+
+export interface JoinNewInput {
+  orderKey: string;
+  fullName: string;
+  mobile: string;
+  email?: string;
+  password: string;
+  /** default: me */
+  sponsorCode?: string;
+  side: 'LEFT' | 'RIGHT';
+  gender?: 'MALE' | 'FEMALE' | 'OTHER';
+  city?: string;
+  state?: string;
+  pincode?: string;
+  packageCode: string;
+  deliverTo: 'MEMBER' | 'ME';
+}
+
+/**
+ * Join a NEW person: register their ID under a sponsor (me by default) and activate it with a joining package,
+ * paid from MY Billing wallet. Everything is checked BEFORE the ID is created (package, price, my balance, mobile).
+ * If the payment fails after registration, the new ID stays registered (not activated) and can be activated later.
+ */
+export async function joinNewMember(payerId: string, input: JoinNewInput, req: Request) {
+  const { values: s } = await getSettings();
+  const mode = s.orders?.buyForOthers ?? 'ANY';
+  if (mode === 'OFF') throw forbidden('Shopping for other members is switched off by the company');
+  const payer = await payerOf(payerId);
+  const sponsorCode = (input.sponsorCode?.trim() || payer.distributorCode).toUpperCase();
+  const sponsor = await prisma.member.findUnique({ where: { distributorCode: sponsorCode } });
+  if (!sponsor || sponsor.status === 'BLOCKED' || sponsor.status === 'TERMINATED') throw badRequest(`Sponsor ID ${sponsorCode} not found or not active`);
+  if (mode === 'DOWNLINE' && sponsor.id !== payer.id && !(sponsor.sponsorId === payer.id || (await isInDownline(payer.id, sponsor.id)))) throw forbidden(`Sponsor ${sponsorCode} is not in your team`);
+  const pkg = await prisma.package.findUnique({ where: { code: input.packageCode }, include: { items: true } });
+  if (!pkg || !pkg.isActive || pkg.isUpgrade) throw badRequest('Choose an active joining package');
+  const price = (await packagePrice(pkg)).price;
+  if (!price || D(price).lte(0)) throw badRequest('This package has no price yet — contact the office');
+  if (D(payer.wallet?.billingBalance ?? 0).lt(price)) throw badRequest(`Not enough money in your Billing wallet: ₹${price} needed, ₹${payer.wallet?.billingBalance ?? 0} available. Add fund first.`);
+  if (await prisma.user.findUnique({ where: { mobile: input.mobile } })) throw badRequest(`Mobile ${input.mobile} is already registered. If this person already has an ID, use "An existing ID" instead.`);
+  if (input.email && (await prisma.user.findUnique({ where: { email: input.email } }))) throw badRequest(`Email ${input.email} is already registered`);
+
+  let member;
+  try {
+    member = await registerMember({
+      fullName: input.fullName.trim(), mobile: input.mobile, email: input.email || null, password: input.password, sponsorCode, side: input.side,
+      gender: input.gender ?? null, address: { city: input.city ?? '', state: input.state ?? '', pincode: input.pincode ?? '' }, acceptAgreement: true, ip: req.ip ?? null,
+    });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw badRequest('This mobile number or email is already registered');
+    throw e;
+  }
+  await audit(req, 'MEMBER.REGISTER_BY_MEMBER', 'Member', member.id, undefined, { code: member.distributorCode, sponsor: sponsorCode, side: input.side, registeredBy: payer.distributorCode });
+  try {
+    const r = await placeOrderFor(payerId, { orderKey: input.orderKey, distributorCode: member.distributorCode, type: 'JOINING', packageCode: input.packageCode, deliverTo: input.deliverTo }, req);
+    return { member: { code: member.distributorCode, name: member.fullName, mobile: input.mobile, sponsor: sponsorCode, side: input.side }, order: r.order, activated: true, error: null };
+  } catch (e) {
+    return { member: { code: member.distributorCode, name: member.fullName, mobile: input.mobile, sponsor: sponsorCode, side: input.side }, order: null, activated: false, error: (e as Error).message };
+  }
 }

@@ -140,6 +140,10 @@ Notes:
 - Billing wallet money never goes back to the Income wallet and is never withdrawn. No database change.
 
 ### Shop for another member (member menu → **Shop for Others**)
+- **Join a new person** tab: a member enters the new person's name, mobile, password, sponsor (themselves by default) and side, picks a joining package, and pays from **their own Billing wallet**.
+  - The new ID is registered and activated in one go.
+  - Everything is checked before the ID is created: package, price, balance, mobile, agreement.
+  - The new member logs in with their mobile and that password, and should change it.
 - A distributor enters another distributor's ID and sees the name, masked mobile, status and package. No wallet or address details are shown.
 - They can **activate (joining)**, **upgrade** or **repurchase** for that ID and pay from their **own Billing wallet**. The Income wallet is never used.
 - The order, the invoice, the BV, the activation and the income belong to the other member. The invoice says "ordered and paid by …".

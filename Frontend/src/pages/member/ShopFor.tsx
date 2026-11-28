@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, FileText, Gift, Minus, Plus, Search, Trash2 } from 'lucide-react';
 import { errMsg, get, openAuthed, post } from '@/api/client';
+import { useAuth } from '@/auth/AuthContext';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, KeyValue, Modal, PageHeader, Pagination, Select, Tabs, useToast } from '@/components/ui';
 import { bv, dateTime, inr } from '@/lib/format';
 import { IncomeToBillingModal } from '@/components/IncomeToBilling';
@@ -14,12 +15,12 @@ const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().to
 
 /** Member › Shop for others: place an order for another member's ID, paid from MY Billing wallet */
 export default function ShopFor() {
-  const [tab, setTab] = useState<'new' | 'list'>('new');
+  const [tab, setTab] = useState<'new' | 'join' | 'list'>('new');
   return (
     <div>
-      <PageHeader icon={<Gift className="h-5 w-5" />} title="Shop for another member" subtitle="Activate, upgrade or repurchase for another distributor's ID — paid from your Billing wallet" />
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'new', label: 'New order' }, { value: 'list', label: 'Orders I paid for others' }]} />
-      {tab === 'new' ? <NewOrder onDone={() => undefined} /> : <MyForOthers />}
+      <PageHeader icon={<Gift className="h-5 w-5" />} title="Shop for another member" subtitle="Join a new person, or activate, upgrade or repurchase for another distributor's ID — paid from your Billing wallet" />
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'new', label: 'For an existing ID' }, { value: 'join', label: 'Join a new person' }, { value: 'list', label: 'Orders I paid for others' }]} />
+      {tab === 'new' ? <NewOrder onDone={() => undefined} /> : tab === 'join' ? <JoinNew /> : <MyForOthers />}
     </div>
   );
 }
@@ -253,6 +254,135 @@ function MyForOthers() {
         ]} />
         {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
       </Card>
+    </div>
+  );
+}
+
+/** Join a NEW person: register their ID and activate it with a joining package, paid from MY Billing wallet */
+function JoinNew() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const empty = { fullName: '', mobile: '', email: '', password: '', password2: '', sponsorCode: '', side: 'LEFT' as 'LEFT' | 'RIGHT', gender: '', city: '', state: '', pincode: '', packageCode: '', deliverTo: 'ME' as 'MEMBER' | 'ME', accept: false };
+  const [f, setF] = useState(empty);
+  const [orderKey, setOrderKey] = useState(newKey());
+  const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState<any>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const { data: packages } = useQuery({ queryKey: ['packages'], queryFn: () => get<any[]>('/catalog/packages') });
+  const { data: w } = useQuery({ queryKey: ['wallet', 'pay'], queryFn: () => get('/finance/wallet', { pageSize: 1 }) });
+  const joinPkgs = (packages ?? []).filter((p) => !p.isUpgrade);
+  const pkg = joinPkgs.find((p) => p.code === f.packageCode);
+  const billing = Number(w?.wallet?.billingBalance ?? 0);
+  const income = Number(w?.wallet?.balance ?? 0);
+  const price = Number(pkg?.price ?? 0);
+  const set = (k: keyof typeof empty, v: any) => setF({ ...f, [k]: v });
+  const problem =
+    f.fullName.trim().length < 3 ? 'Enter the full name (at least 3 letters)'
+    : !/^[6-9]\d{9}$/.test(f.mobile) ? 'Enter a valid 10-digit mobile number'
+    : f.email && !/^\S+@\S+\.\S+$/.test(f.email) ? 'The email is not valid'
+    : f.password.length < 8 || !/[A-Z]/.test(f.password) || !/\d/.test(f.password) ? 'Password: at least 8 characters with a capital letter and a number'
+    : f.password !== f.password2 ? 'The two passwords are not the same'
+    : f.pincode && !/^\d{6}$/.test(f.pincode) ? 'PIN code must be 6 digits'
+    : !pkg ? (joinPkgs.length ? 'Choose a joining package' : 'No joining package is switched on — contact the office')
+    : !price ? 'This package has no price yet'
+    : billing < price ? `Not enough in your Billing wallet: ${inr(price, 2)} needed, ${inr(billing, 2)} available`
+    : !f.accept ? 'Tick: the new member accepts the distributor agreement' : null;
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const r = await post('/shop-for/new-member', {
+        orderKey, fullName: f.fullName.trim(), mobile: f.mobile, email: f.email.trim() || undefined, password: f.password, sponsorCode: f.sponsorCode.trim() || undefined,
+        side: f.side, gender: f.gender || undefined, city: f.city || undefined, state: f.state || undefined, pincode: f.pincode || undefined, packageCode: f.packageCode, deliverTo: f.deliverTo, acceptAgreement: true,
+      });
+      setDone(r);
+      setConfirm(false);
+      await qc.invalidateQueries();
+      if (r.activated) toast.success(`${r.member.name} joined as ${r.member.code} and is active`);
+      else toast.error(`ID ${r.member.code} was created but not activated: ${r.error}`);
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (done) {
+    return (
+      <Card>
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          <CheckCircle2 className={`h-12 w-12 ${done.activated ? 'text-brand-600' : 'text-amber-500'}`} />
+          <h2 className="text-xl font-bold">{done.member.name} — new ID <span className="text-brand-700">{done.member.code}</span></h2>
+          {done.activated
+            ? <p className="text-sm text-slate-600">Joined under {done.member.sponsor} ({done.member.side === 'LEFT' ? 'left' : 'right'} side) and activated: {done.order.orderNo} · invoice {done.order.invoiceNo} · {inr(done.order.grandTotal)} paid from your Billing wallet · {bv(done.order.bvTotal)} BV.</p>
+            : <Callout tone="warn" title="The ID was created, but not activated">{done.error} — activate it from “For an existing ID” with ID {done.member.code}.</Callout>}
+          <div className="rounded-xl bg-slate-50 p-3 text-left text-sm">
+            <p>Give the new member their login:</p>
+            <p>Distributor ID: <b>{done.member.code}</b> · or mobile <b>{done.member.mobile}</b></p>
+            <p>Password: the one you entered — ask them to change it after the first login (Profile → Change password).</p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2">
+            {done.order && <Button variant="outline" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/orders/${done.order.id}/invoice`)}>View invoice</Button>}
+            <Button icon={<Plus className="h-4 w-4" />} onClick={() => { setDone(null); setF(empty); setOrderKey(newKey()); }}>Join another person</Button>
+          </div>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <Card title="1. The new person" subtitle="Their own details — they will log in with this mobile number">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Full name *"><Input value={f.fullName} maxLength={100} onChange={(e) => set('fullName', e.target.value)} /></Field>
+          <Field label="Mobile *"><Input value={f.mobile} maxLength={10} inputMode="numeric" onChange={(e) => set('mobile', e.target.value.replace(/\D/g, ''))} /></Field>
+          <Field label="Email (optional)"><Input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} /></Field>
+          <Field label="Gender (optional)"><Select value={f.gender} placeholder="—" onChange={(e) => set('gender', e.target.value)} options={[{ value: 'MALE', label: 'Male' }, { value: 'FEMALE', label: 'Female' }, { value: 'OTHER', label: 'Other' }]} /></Field>
+          <Field label="Password for them *" hint="8+ characters, a capital letter and a number"><Input type="password" autoComplete="new-password" value={f.password} onChange={(e) => set('password', e.target.value)} /></Field>
+          <Field label="Password again *"><Input type="password" autoComplete="new-password" value={f.password2} onChange={(e) => set('password2', e.target.value)} /></Field>
+          <Field label="City"><Input value={f.city} onChange={(e) => set('city', e.target.value)} /></Field>
+          <Field label="State"><Input value={f.state} onChange={(e) => set('state', e.target.value)} /></Field>
+          <Field label="PIN code"><Input value={f.pincode} maxLength={6} inputMode="numeric" onChange={(e) => set('pincode', e.target.value.replace(/\D/g, ''))} /></Field>
+        </div>
+      </Card>
+      <Card title="2. Place in the tree and package">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Sponsor ID" hint={`Empty = you (${user?.distributorCode ?? 'your ID'})`}><Input className="uppercase" placeholder={user?.distributorCode ?? ''} value={f.sponsorCode} onChange={(e) => set('sponsorCode', e.target.value)} /></Field>
+          <Field label="Side *"><Select value={f.side} onChange={(e) => set('side', e.target.value)} options={[{ value: 'LEFT', label: 'Left (placed at the end of the left leg)' }, { value: 'RIGHT', label: 'Right (placed at the end of the right leg)' }]} /></Field>
+          <Field label="Joining package *" className="sm:col-span-2">
+            <Select value={f.packageCode} placeholder={joinPkgs.length ? 'Choose a package' : 'No joining package available'} onChange={(e) => set('packageCode', e.target.value)} options={joinPkgs.map((p) => ({ value: p.code, label: `${p.name} · ${inr(p.price)} · ${bv(p.bv)} BV` }))} />
+          </Field>
+          <div className="flex flex-wrap gap-4 text-sm sm:col-span-2">
+            <span className="font-semibold">Deliver the products to:</span>
+            <label className="flex items-center gap-2"><input type="radio" className="accent-brand-700" checked={f.deliverTo === 'ME'} onChange={() => set('deliverTo', 'ME')} /> Me (my address)</label>
+            <label className="flex items-center gap-2"><input type="radio" className="accent-brand-700" checked={f.deliverTo === 'MEMBER'} onChange={() => set('deliverTo', 'MEMBER')} /> The new member (pick-up — no street address yet)</label>
+          </div>
+        </div>
+      </Card>
+      <Card title="3. Pay and join">
+        <div className="space-y-2 text-sm">
+          {pkg && <div className="flex justify-between text-lg font-bold"><span>{pkg.name}</span><span>{inr(price, 2)}</span></div>}
+          <div className={`rounded-lg p-3 ${pkg && billing < price ? 'bg-red-50 text-red-800' : 'bg-brand-50 text-brand-800'}`}>
+            Your Billing wallet: <b>{inr(billing, 2)}</b>
+            {pkg && billing < price && <> — not enough.{income > 0 && <> <button className="link font-semibold" onClick={() => setMoveOpen(true)}>Use {inr(income, 2)} from my Income wallet →</button> ·</>} <Link className="link font-semibold" to="/app/add-fund">Add fund →</Link></>}
+          </div>
+          <label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4 accent-brand-700" checked={f.accept} onChange={(e) => set('accept', e.target.checked)} /> <span>The new member has read and accepts the <b>Distributor Agreement</b>, <b>Privacy Notice</b> and <b>Return Policy</b>, understands that income depends on genuine product sales and is not guaranteed, and agrees that I register them.</span></label>
+          {problem && <p className="font-semibold text-red-600">{problem}</p>}
+          <Button className="w-full" size="lg" disabled={!!problem} onClick={() => setConfirm(true)}>{pkg ? `Register & activate — pay ${inr(price, 2)}` : 'Register & activate'}</Button>
+        </div>
+      </Card>
+      <IncomeToBillingModal open={moveOpen} onClose={() => setMoveOpen(false)} suggest={price - billing} />
+      <Modal open={confirm} onClose={() => setConfirm(false)} title="Join this person?" size="sm"
+        footer={<><Button variant="ghost" onClick={() => setConfirm(false)}>Back</Button><Button loading={saving} onClick={submit}>Register & pay {inr(price, 2)}</Button></>}>
+        <div className="space-y-2 text-sm">
+          <p><b>{f.fullName}</b> · {f.mobile}</p>
+          <p>Sponsor <b>{(f.sponsorCode.trim() || user?.distributorCode || '').toUpperCase()}</b> · {f.side === 'LEFT' ? 'left' : 'right'} side</p>
+          <p>{pkg?.name} — <b>{inr(price, 2)}</b> from <b>your</b> Billing wallet</p>
+          <p className="text-slate-600">A new distributor ID is created and activated straight away. The BV and the income from it belong to the new member.</p>
+        </div>
+      </Modal>
     </div>
   );
 }
