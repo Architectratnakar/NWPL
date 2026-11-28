@@ -263,22 +263,73 @@ function NewOrder({ onDone }: { onDone: () => void }) {
 
 function MyForOthers() {
   const [page, setPage] = useState(1);
-  const { data, isLoading } = useQuery({ queryKey: ['shop-for-orders', page], queryFn: () => get('/shop-for/orders', { page }) });
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ['shop-for-orders', page, q.trim()],
+    queryFn: () => get('/shop-for/orders', { page, q: q.trim() || undefined }),
+    refetchOnMount: 'always',
+  });
   return (
     <div className="space-y-4">
-      <Card><p className="text-sm">Total paid for other members: <b>{inr(data?.totalSpent, 2)}</b></p></Card>
+      <Card>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm">Paid for other members: <b>{inr(data?.totalSpent, 2)}</b> · {data?.total ?? 0} order{data?.total === 1 ? '' : 's'}</p>
+          <div className="flex gap-2">
+            <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input className="w-64 pl-9" placeholder="Member ID, name or order no" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+            <Button variant="outline" loading={isFetching && !isLoading} onClick={() => refetch()}>Refresh</Button>
+          </div>
+        </div>
+      </Card>
+      {isError && <Callout tone="danger" title="Your orders could not be loaded">{errMsg(error)} <button className="link font-semibold" onClick={() => refetch()}>Try again</button></Callout>}
       <Card noPad>
-        <DataTable loading={isLoading} rows={data?.items} empty="You have not shopped for anyone yet" columns={[
-          { key: 'paidAt', header: 'Date', render: (r: any) => <span className="text-xs">{dateTime(r.paidAt)}</span> },
+        <DataTable loading={isLoading} rows={data?.items} onRowClick={(r: any) => setOpen(r.id)} empty={isError ? 'Could not load — try again' : q ? 'No order matches' : 'You have not shopped for anyone yet'} columns={[
+          { key: 'paidAt', header: 'Date', render: (r: any) => <span className="text-xs">{dateTime(r.paidAt ?? r.createdAt)}</span> },
           { key: 'member', header: 'For', render: (r: any) => <div><b>{r.memberName}</b><p className="text-xs text-brand-700">{r.memberCode}</p></div> },
-          { key: 'orderNo', header: 'Order', render: (r: any) => <div><p className="font-semibold">{r.orderNo}</p><p className="text-xs text-slate-500">{r.type}</p></div> },
+          { key: 'orderNo', header: 'Order', render: (r: any) => <div><p className="font-semibold">{r.orderNo}</p><p className="text-xs text-slate-500">{({ JOINING: 'Activation (joining)', UPGRADE: 'Upgrade', REPURCHASE: 'Repurchase' } as Record<string, string>)[r.type] ?? r.type}</p></div> },
           { key: 'amount', header: 'Paid', align: 'right', render: (r: any) => <div><b>{inr(r.amount, 2)}</b><p className="text-xs text-slate-500">{bv(r.bvTotal)} BV</p></div> },
           { key: 'status', header: 'Status', render: (r: any) => <div><Badge status={r.status} />{r.paymentStatus === 'REFUNDED' && <p className="text-[11px] text-slate-500">refunded to your Billing wallet</p>}</div> },
-          { key: 'a', header: '', align: 'right', render: (r: any) => r.invoiceNo && <Button size="sm" variant="ghost" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/orders/${r.id}/invoice`)}>Invoice</Button> },
+          { key: 'a', header: '', align: 'right', render: (r: any) => <div className="flex justify-end gap-1">
+            <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setOpen(r.id); }}>Details</Button>
+            {r.invoiceNo && <Button size="sm" variant="ghost" icon={<FileText className="h-4 w-4" />} onClick={(e) => { e.stopPropagation(); openAuthed(`/orders/${r.id}/invoice`); }}>Invoice</Button>}
+          </div> },
         ]} />
         {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
       </Card>
+      {open && <ForOtherDetail id={open} onClose={() => setOpen(null)} />}
     </div>
+  );
+}
+
+function ForOtherDetail({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data: o, isError, error } = useQuery({ queryKey: ['shop-for-order', id], queryFn: () => get(`/shop-for/orders/${id}`) });
+  return (
+    <Modal open onClose={onClose} title={o ? `Order ${o.orderNo}` : 'Order'} size="lg"
+      footer={<>{o?.invoiceNo && <Button variant="outline" icon={<FileText className="h-4 w-4" />} onClick={() => openAuthed(`/orders/${id}/invoice`)}>Invoice</Button>}<Button onClick={onClose}>Close</Button></>}>
+      {isError ? <Callout tone="danger">{errMsg(error)}</Callout> : !o ? <p className="text-sm text-slate-500">Loading…</p> : (
+        <div className="space-y-4 text-sm">
+          <KeyValue cols={3} items={[
+            ['For', <span key="f"><b>{o.member.name}</b> ({o.member.code})</span>], ['Type', o.package ? `${o.type} · ${o.package.name}` : o.type], ['Status', <Badge key="s" status={o.status} />],
+            ['Paid', dateTime(o.paidAt)], ['Invoice', o.invoiceNo ?? '—'], ['Delivery', o.delivery.pickup ? `${o.delivery.to} (pick-up)` : `${o.delivery.to}${o.delivery.city ? `, ${o.delivery.city}` : ''}`],
+          ]} />
+          <div className="overflow-hidden rounded-xl border border-slate-200">
+            <table className="min-w-full text-sm">
+              <thead className="bg-slate-50"><tr><th className="th">Product</th><th className="th text-right">Qty</th><th className="th text-right">Rate</th><th className="th text-right">Amount</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {o.items.map((i: any, k: number) => <tr key={k}><td className="td">{i.name}<span className="block text-xs text-slate-400">{i.sku}</span></td><td className="td text-right">{i.qty}</td><td className="td text-right">{inr(i.unitPrice, 2)}</td><td className="td text-right">{inr(Number(i.unitPrice) * i.qty, 2)}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+          <div className="ml-auto max-w-xs space-y-1">
+            <div className="flex justify-between"><span className="text-slate-500">Taxable value</span><span>{inr(o.subTotal, 2)}</span></div>
+            <div className="flex justify-between"><span className="text-slate-500">GST (included)</span><span>{inr(o.gstTotal, 2)}</span></div>
+            <div className="flex justify-between text-base font-bold"><span>Paid from your Billing wallet</span><span>{inr(o.grandTotal, 2)}</span></div>
+            <div className="flex justify-between text-brand-700"><span>BV (to {o.member.name})</span><b>{bv(o.bvTotal)}</b></div>
+          </div>
+          {o.returns?.length > 0 && <Callout tone="info" title="Return">{o.returns.map((r: any) => `${r.status.toLowerCase()} — ${r.reason}`).join(' · ')}{o.payment?.status === 'REFUNDED' && ' · the money came back to your Billing wallet'}</Callout>}
+        </div>
+      )}
+    </Modal>
   );
 }
 

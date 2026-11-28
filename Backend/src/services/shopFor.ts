@@ -138,8 +138,13 @@ export async function placeOrderFor(payerId: string, input: ShopForInput & { ord
 }
 
 /** Orders I paid for other members */
-export async function myOrdersForOthers(payerId: string, page: number, pageSize: number) {
-  const where: Prisma.PaymentWhereInput = { gateway: BILLING_GATEWAY, AND: [{ raw: { path: ['source'], equals: SHOP_FOR_SOURCE } }, { raw: { path: ['payerMemberId'], equals: payerId } }] };
+export async function myOrdersForOthers(payerId: string, page: number, pageSize: number, q?: string) {
+  const and: Prisma.PaymentWhereInput[] = [{ raw: { path: ['source'], equals: SHOP_FOR_SOURCE } }, { raw: { path: ['payerMemberId'], equals: payerId } }];
+  if (q?.trim()) {
+    const t = q.trim();
+    and.push({ order: { OR: [{ orderNo: { contains: t, mode: 'insensitive' } }, { invoiceNo: { contains: t, mode: 'insensitive' } }, { member: { distributorCode: { contains: t, mode: 'insensitive' } } }, { member: { fullName: { contains: t, mode: 'insensitive' } } }] } });
+  }
+  const where: Prisma.PaymentWhereInput = { gateway: BILLING_GATEWAY, AND: and };
   const [rows, total, sum] = await Promise.all([
     prisma.payment.findMany({
       where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize,
@@ -151,6 +156,32 @@ export async function myOrdersForOthers(payerId: string, page: number, pageSize:
   return {
     items: rows.map((p) => ({ paymentId: p.id, paymentStatus: p.status, amount: p.amount, ...p.order, memberCode: p.order.member?.distributorCode, memberName: p.order.member?.fullName, deliverTo: (p.raw as Record<string, string>)?.deliverTo })),
     total, page, pageSize, totalSpent: sum._sum.amount ?? D(0),
+  };
+}
+
+/** One order I paid for someone else — only the payer may open it here */
+export async function myOrderForOther(payerId: string, orderId: string) {
+  const by = await payerOfOrder(orderId);
+  if (!by || by.memberId !== payerId) throw notFound('Order');
+  const o = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: {
+      items: { include: { product: { select: { name: true, sku: true } } } },
+      member: { select: { distributorCode: true, fullName: true } },
+      returns: { select: { id: true, status: true, reason: true, createdAt: true } },
+      payments: { where: { gateway: BILLING_GATEWAY }, select: { status: true, amount: true, createdAt: true } },
+    },
+  });
+  if (!o) throw notFound('Order');
+  const pkg = o.packageId ? await prisma.package.findUnique({ where: { id: o.packageId }, select: { name: true, code: true } }) : null;
+  const ship = (o.shipping ?? {}) as Record<string, string>;
+  return {
+    id: o.id, orderNo: o.orderNo, invoiceNo: o.invoiceNo, type: o.type, status: o.status, createdAt: o.createdAt, paidAt: o.paidAt,
+    grandTotal: o.grandTotal, subTotal: o.subTotal, gstTotal: o.gstTotal, bvTotal: o.bvTotal, package: pkg,
+    member: { code: o.member?.distributorCode, name: o.member?.fullName },
+    items: o.items.map((i) => ({ name: i.product.name, sku: i.product.sku, qty: i.qty, unitPrice: i.unitPrice })),
+    delivery: { to: ship.deliverTo === 'ME' ? 'You' : o.member?.fullName, city: ship.city ?? null, state: ship.state ?? null, pickup: !ship.line1 },
+    payment: o.payments[0] ?? null, returns: o.returns,
   };
 }
 

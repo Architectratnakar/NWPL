@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { createModule, memberOnly } from '../lib/openapi';
-import { joinNewMember, lookupForPayer, myOrdersForOthers, placeOrderFor, quoteForPayer } from '../services/shopFor';
+import { joinNewMember, lookupForPayer, myOrderForOther, myOrdersForOthers, placeOrderFor, quoteForPayer } from '../services/shopFor';
 
 /** Member: shop / place an order for ANOTHER member's ID, paid from my Billing wallet */
 export const shopFor = createModule('/shop-for', 'Shop for another member');
@@ -32,8 +32,13 @@ shopFor.post('/orders', {
 
 shopFor.get('/orders', {
   summary: 'Orders I paid for other members',
-  query: z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20) }),
-  handler: ({ user, query }) => myOrdersForOthers(memberOnly(user), query.page, query.pageSize),
+  query: z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(20), q: z.string().trim().max(60).optional() }),
+  handler: ({ user, query }) => myOrdersForOthers(memberOnly(user), query.page, query.pageSize, query.q),
+});
+
+shopFor.get('/orders/:id', {
+  summary: 'One order I paid for another member: products, delivery, status, returns',
+  handler: ({ user, params }) => myOrderForOther(memberOnly(user), params.id),
 });
 
 shopFor.post('/new-member', {
