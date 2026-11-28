@@ -59,7 +59,7 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const pkgOptions = (packages ?? []).filter((p) => (type === 'UPGRADE' ? p.isUpgrade : !p.isUpgrade));
   const body = m && type ? { distributorCode: m.code, type, packageCode: isPkg ? pkg || undefined : undefined, items: isPkg ? undefined : cart, deliverTo } : null;
   const ready = !!body && (isPkg ? !!pkg : cart.length > 0);
-  const { data: q, isFetching } = useQuery({ queryKey: ['shop-for-quote', body], queryFn: () => post('/shop-for/quote', body), enabled: ready });
+  const { data: q, isFetching, error: quoteError } = useQuery({ queryKey: ['shop-for-quote', body], queryFn: () => post('/shop-for/quote', body), enabled: ready, retry: false });
   const found = useMemo(() => {
     const s = search.trim().toLowerCase();
     return s ? (products ?? []).filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(s)).slice(0, 8) : [];
@@ -67,7 +67,8 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const add = (id: number) => { setCart((c) => (c.some((x) => x.productId === id) ? c.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x)) : [...c, { productId: id, qty: 1 }])); setSearch(''); };
   const setQty = (id: number, qty: number) => setCart((c) => (qty < 1 ? c.filter((x) => x.productId !== id) : c.map((x) => (x.productId === id ? { ...x, qty: Math.min(qty, 999) } : x))));
   const prod = (id: number) => (products ?? []).find((p) => p.id === id);
-  const problem = !m ? 'Find the member' : !type ? 'Choose what to order' : !ready ? (isPkg ? 'Choose a package' : 'Add products') : q?.warnings?.[0] ?? (q && !q.enough ? 'Not enough in your Billing wallet' : null);
+  const problem = !m ? 'Find the member' : m.blocked ? `${m.code} cannot be ordered for` : !type ? 'Choose what to order (step 2)' : !ready ? (isPkg ? 'Choose a package in step 2' : 'Add products in step 2')
+    : quoteError ? errMsg(quoteError) : !q ? 'Working out the total…' : q.warnings?.[0] ?? (!q.enough ? `Not enough in your Billing wallet: ₹${Number(q.totals?.grandTotal ?? 0).toLocaleString('en-IN')} needed, ₹${Number(q.myBillingBalance).toLocaleString('en-IN')} available` : null);
 
   const place = async () => {
     setSaving(true);
@@ -104,7 +105,7 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
+    <div className="mx-auto max-w-3xl">
       <div className="space-y-5">
         <Card title="1. Member">
           <div className="flex gap-2">
@@ -176,27 +177,29 @@ function NewOrder({ onDone }: { onDone: () => void }) {
             )}
           </Card>
         )}
-      </div>
 
-      <div className="space-y-4 xl:sticky xl:top-4 xl:self-start">
-        <Card title="Order total" subtitle={isFetching ? 'Working out…' : undefined}>
-          {!q?.totals ? <p className="text-sm text-slate-500">Find the member and choose what to order.</p> : (
-            <div className="space-y-1 text-sm">
-              {q.lines.map((l: any) => <div key={l.productId} className="flex justify-between gap-2"><span>{l.name} × {l.qty}</span><span>{inr(l.gross, 2)}</span></div>)}
-              <div className="flex justify-between border-t border-slate-200 pt-2"><span className="text-slate-500">Taxable value</span><span>{inr(q.totals.taxable, 2)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-500">GST (included)</span><span>{inr(q.totals.tax, 2)}</span></div>
-              <div className="flex justify-between text-lg font-bold"><span>Total</span><span>{inr(q.totals.grandTotal, 2)}</span></div>
-              <div className="flex justify-between font-semibold text-brand-700"><span>BV (goes to {m?.name})</span><span>{bv(q.totals.bv)}</span></div>
-              <div className={`mt-2 rounded-lg p-2 text-xs ${q.enough ? 'bg-brand-50 text-brand-800' : 'bg-red-50 text-red-800'}`}>
-                Your Billing wallet: <b>{inr(q.myBillingBalance, 2)}</b>{!q.enough && <> — not enough. <Link className="link" to="/app/add-fund">Add fund →</Link></>}
+        {m && !m.blocked && (
+          <Card title="3. Pay" subtitle={isFetching ? 'Working out…' : undefined}>
+            {q?.totals && (
+              <div className="space-y-1 text-sm">
+                {q.lines.map((l: any) => <div key={l.productId} className="flex justify-between gap-2"><span>{l.name} × {l.qty}</span><span>{inr(l.gross, 2)}</span></div>)}
+                <div className="flex justify-between border-t border-slate-200 pt-2"><span className="text-slate-500">Taxable value</span><span>{inr(q.totals.taxable, 2)}</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">GST (included)</span><span>{inr(q.totals.tax, 2)}</span></div>
+                <div className="flex justify-between text-lg font-bold"><span>Total</span><span>{inr(q.totals.grandTotal, 2)}</span></div>
+                <div className="flex justify-between font-semibold text-brand-700"><span>BV (goes to {m.name})</span><span>{bv(q.totals.bv)}</span></div>
               </div>
-              {q.warnings?.map((w: string) => <p key={w} className="text-xs font-semibold text-red-600">{w}</p>)}
+            )}
+            <div className={`mt-3 rounded-lg p-3 text-sm ${q && !q.enough ? 'bg-red-50 text-red-800' : 'bg-brand-50 text-brand-800'}`}>
+              Your Billing wallet: <b>{inr(q?.myBillingBalance ?? m.myBillingBalance, 2)}</b>
+              {q && !q.enough && <> — not enough for this order. <Link className="link font-semibold" to="/app/add-fund">Add fund →</Link></>}
+              <span className="block text-xs opacity-80">Only the Billing wallet can pay orders (Income wallet money cannot).</span>
             </div>
-          )}
-          <Button className="mt-4 w-full" disabled={!!problem || isFetching} onClick={() => setConfirm(true)}>Pay from my Billing wallet</Button>
-          {problem && <p className="mt-2 text-center text-xs text-slate-500">{problem}</p>}
-          {m && !q?.totals && <p className="mt-3 text-xs text-slate-500">Your Billing wallet: <b>{inr(m.myBillingBalance, 2)}</b>. Income wallet money cannot be used for orders.</p>}
-        </Card>
+            {problem && <p className={`mt-3 text-sm font-semibold ${quoteError || q?.warnings?.length || (q && !q.enough) ? 'text-red-600' : 'text-slate-500'}`}>{problem}</p>}
+            <Button className="mt-4 w-full" size="lg" disabled={!!problem || isFetching} onClick={() => setConfirm(true)}>
+              {q?.totals ? `Pay ${inr(q.totals.grandTotal, 2)} from my Billing wallet` : 'Pay from my Billing wallet'}
+            </Button>
+          </Card>
+        )}
       </div>
 
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Pay for this order?" size="sm"
