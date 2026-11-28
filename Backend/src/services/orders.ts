@@ -38,6 +38,30 @@ export async function packagePrice(pkg: { price: Prisma.Decimal | null; items: {
 }
 
 
+/**
+ * Package with the member's OWN product choice (joining / upgrade): the chosen products at DP must be worth at least the
+ * package price. The member pays the chosen products' DP total; the BV stays the package BV (that is what activates the ID).
+ */
+export async function customPackageLines(pkg: { price: Prisma.Decimal | null; items: { productId: number; qty: number }[]; bv: Prisma.Decimal }, items: { productId: number; qty: number }[]) {
+  const merged = new Map<number, number>();
+  for (const it of items) if (it.qty > 0) merged.set(it.productId, (merged.get(it.productId) ?? 0) + it.qty);
+  if (!merged.size) throw badRequest('Choose at least one product for the package');
+  const ids = [...merged.keys()];
+  const products = await prisma.product.findMany({ where: { id: { in: ids }, isActive: true } });
+  const prices = await currentPrices(ids);
+  const lines: { productId: number; qty: number; unitPrice: Prisma.Decimal; unitBv: Prisma.Decimal; gstRate: Prisma.Decimal; name: string; stock: number }[] = [];
+  let total = D(0);
+  for (const [id, qty] of merged) {
+    const p = products.find((x) => x.id === id);
+    const pr = prices.get(id);
+    if (!p || !pr) throw badRequest(`Product ${id} is not available`);
+    lines.push({ productId: id, qty, unitPrice: pr.dp, unitBv: D(0), gstRate: p.gstRate, name: p.name, stock: p.stock });
+    total = total.add(pr.dp.mul(qty));
+  }
+  const minimum = (await packagePrice(pkg)).price;
+  return { lines, total, minimum, short: Prisma.Decimal.max(minimum.sub(total), D(0)) };
+}
+
 export interface CreateOrderInput {
   memberId: string;
   type: OrderType;
@@ -68,10 +92,11 @@ export async function createOrder(input: CreateOrderInput) {
       if (!pkg.isUpgrade) throw badRequest('Choose the upgrade package');
       if (member.packageTier !== 'BASIC') throw badRequest('Only 40 BV IDs can upgrade');
     }
+    const custom = !!input.items?.length;
     const pending = await prisma.order.findFirst({ where: { memberId: member.id, type: input.type, status: 'PENDING_PAYMENT' } });
     if (pending) {
-      // reuse the unpaid order for the SAME package; a different package replaces it
-      if (pending.packageId === pkg.id && (pending.franchiseId ?? null) === (input.franchiseId ?? null)) return pending;
+      // reuse the unpaid order for the SAME package (standard products); a different package or own products replace it
+      if (!custom && pending.packageId === pkg.id && (pending.franchiseId ?? null) === (input.franchiseId ?? null)) return pending;
       await prisma.order.update({ where: { id: pending.id }, data: { status: 'CANCELLED' } });
     }
     packageId = pkg.id;
@@ -79,6 +104,14 @@ export async function createOrder(input: CreateOrderInput) {
     if (pp.price.lte(0)) throw badRequest('This package has no price yet. Please contact the company.');
     grand = pp.price;
     bv = D(pkg.bv);
+    if (custom) {
+      const { values: st } = await getSettings();
+      if (st.orders?.customPackageProducts === false) throw badRequest('Changing the products of a package is switched off — take the package as it is');
+      const c = await customPackageLines(pkg, input.items!);
+      if (c.short.gt(0)) throw badRequest(`Choose products worth at least ₹${c.minimum.toFixed(2)} for ${pkg.name} — ₹${c.short.toFixed(2)} more needed`);
+      grand = c.total;
+      lines = c.lines.map(({ name: _n, stock: _s, ...l }) => l);
+    } else {
     // The package price is shared over its products in proportion to their current DP (by quantity when there is no DP),
     // so every product carries its own value and its own GST rate on the invoice. BV stays on the package.
     const dp = await currentPrices(pkg.items.map((i) => i.productId));
@@ -88,6 +121,7 @@ export async function createOrder(input: CreateOrderInput) {
       const share = tw.gt(0) ? grand.mul(weights[k]).div(tw) : grand.mul(i.qty).div(pkg.items.reduce((a, x) => a + x.qty, 0) || 1);
       return { productId: i.productId, qty: i.qty, unitPrice: share.div(i.qty).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN), unitBv: D(0), gstRate: i.product.gstRate };
     });
+    }
   } else {
     if (!input.items?.length) throw badRequest('Add at least one product');
     if (input.type === 'REPURCHASE' && member.packageTier === 'NONE') throw badRequest('Activate your ID first');

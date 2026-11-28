@@ -73,7 +73,7 @@ export async function quoteForPayer(payerId: string, input: ShopForInput) {
   const total = q.totals?.grandTotal ?? D(0);
   return {
     member: { code: m.code, name: m.name }, lines: q.lines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, gstRate: l.gstRate, gross: l.gross, bv: l.bv })),
-    totals: q.totals, placeOfSupply: q.placeOfSupply, interState: q.interState, warnings: q.warnings,
+    totals: q.totals, placeOfSupply: q.placeOfSupply, interState: q.interState, warnings: q.warnings, packageMinimum: q.packageMinimum, customProducts: q.customProducts,
     myBillingBalance: payer.wallet?.billingBalance ?? D(0), enough: D(payer.wallet?.billingBalance ?? 0).gte(total),
   };
 }

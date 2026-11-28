@@ -10,7 +10,7 @@ import { badRequest, notFound } from '../lib/http';
 import { audit } from '../lib/audit';
 import { findState, GSTIN_RE, splitTax, taxByRate, taxLines, taxTotals } from '../lib/gst';
 import { getSettings } from '../lib/settings';
-import { BILLING_GATEWAY, createOrder, currentPrices, markOrderPaid, packagePrice } from './orders';
+import { BILLING_GATEWAY, createOrder, currentPrices, customPackageLines, markOrderPaid, packagePrice } from './orders';
 import { debitBilling } from './wallet';
 
 export const OFFICE_MODES = ['CASH', 'UPI', 'CARD', 'BANK', 'CHEQUE', 'BILLING_WALLET'] as const;
@@ -114,12 +114,24 @@ export async function quoteBill(input: BillInput) {
   let grand = D(0);
   let bv = D(0);
   const warnings: string[] = [];
+  let minimum: Prisma.Decimal | null = null;
+  let custom = false;
   if (input.type === 'JOINING' || input.type === 'UPGRADE') {
     const pkg = await prisma.package.findUnique({ where: { code: input.packageCode ?? '' }, include: { items: { include: { product: true } } } });
     if (!pkg) return { member: m, lines: [], totals: null, warnings: ['Choose a package'] };
     const pp = await packagePrice(pkg);
     grand = pp.price;
     bv = D(pkg.bv);
+    minimum = pp.price;
+    if (input.items?.length) {
+      // the member's own product choice for the package: worth at least the package price, BV stays the package BV
+      if (s.orders?.customPackageProducts === false) warnings.push('Changing the products of a package is switched off — take the package as it is');
+      const c = await customPackageLines(pkg, input.items);
+      if (c.short.gt(0)) warnings.push(`Choose products worth at least ₹${c.minimum.toFixed(2)} for ${pkg.name} — ₹${c.short.toFixed(2)} more needed`);
+      grand = c.total;
+      lines = c.lines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, unitPrice: l.unitPrice, gstRate: l.gstRate, bv: D(0), stock: l.stock }));
+      custom = true;
+    } else {
     const dp = await currentPrices(pkg.items.map((i) => i.productId));
     const w = pkg.items.map((i) => D(dp.get(i.productId)?.dp ?? 0).mul(i.qty));
     const tw = w.reduce((a, x) => a.add(x), D(0));
@@ -127,6 +139,7 @@ export async function quoteBill(input: BillInput) {
       productId: i.productId, name: i.product.name, qty: i.qty, gstRate: i.product.gstRate, bv: D(0), stock: i.product.stock,
       unitPrice: (tw.gt(0) ? grand.mul(w[k]).div(tw) : grand.mul(i.qty).div(pkg.items.reduce((a, x) => a + x.qty, 0) || 1)).div(i.qty).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN),
     }));
+    }
   } else {
     const ids = (input.items ?? []).map((i) => i.productId);
     const products = await prisma.product.findMany({ where: { id: { in: ids } } });
@@ -152,6 +165,8 @@ export async function quoteBill(input: BillInput) {
     lines: lines.map((l, k) => ({ ...l, gross: tl[k].gross, taxable: tl[k].taxable, tax: tl[k].tax, ...splitTax(tl[k].tax, interState) })),
     totals: lines.length ? { taxable: t.taxable, tax: t.tax, ...splitTax(t.tax, interState), grandTotal: grand, bv, byRate: taxByRate(tl, interState) } : null,
     warnings: [...new Set(warnings)],
+    /** package orders: the least the products must be worth, and whether the member changed the products */
+    packageMinimum: minimum, customProducts: custom,
   };
 }
 

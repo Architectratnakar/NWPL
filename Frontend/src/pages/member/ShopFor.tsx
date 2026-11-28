@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, FileText, Gift, Minus, Plus, Search, Trash2 } from 'lucide-react';
+import { CheckCircle2, FileText, Gift, Minus, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { errMsg, get, openAuthed, post } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, KeyValue, Modal, PageHeader, Pagination, Select, Tabs, useToast } from '@/components/ui';
@@ -34,6 +34,8 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const [type, setType] = useState<OType | ''>('');
   const [pkg, setPkg] = useState('');
   const [cart, setCart] = useState<{ productId: number; qty: number }[]>([]);
+  /** package with the member's own products (joining / upgrade) */
+  const [customize, setCustomize] = useState(false);
   const [search, setSearch] = useState('');
   const [deliverTo, setDeliverTo] = useState<'MEMBER' | 'ME'>('MEMBER');
   const [orderKey, setOrderKey] = useState(newKey());
@@ -62,8 +64,11 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   };
   const isPkg = type === 'JOINING' || type === 'UPGRADE';
   const pkgOptions = (packages ?? []).filter((p) => (type === 'UPGRADE' ? p.isUpgrade : !p.isUpgrade));
-  const body = m && type ? { distributorCode: m.code, type, packageCode: isPkg ? pkg || undefined : undefined, items: isPkg ? undefined : cart, deliverTo } : null;
-  const ready = !!body && (isPkg ? !!pkg : cart.length > 0);
+  const body = m && type ? { distributorCode: m.code, type, packageCode: isPkg ? pkg || undefined : undefined, items: isPkg ? (customize && cart.length ? cart : undefined) : cart, deliverTo } : null;
+  const ready = !!body && (isPkg ? !!pkg && (!customize || cart.length > 0) : cart.length > 0);
+  const chosenPkg = (packages ?? []).find((p) => p.code === pkg);
+  const startCustom = () => { setCart((chosenPkg?.items ?? []).map((i: any) => ({ productId: i.productId, qty: i.qty }))); setCustomize(true); };
+  const resetCustom = () => { setCart([]); setCustomize(false); };
   const { data: q, isFetching, error: quoteError } = useQuery({ queryKey: ['shop-for-quote', body], queryFn: () => post('/shop-for/quote', body), enabled: ready, retry: false });
   const [cat, setCat] = useState('All');
   const cats = useMemo(() => ['All', ...new Set((products ?? []).map((p) => p.category ?? 'Other'))], [products]);
@@ -74,7 +79,7 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const add = (id: number) => setCart((c) => (c.some((x) => x.productId === id) ? c.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x)) : [...c, { productId: id, qty: 1 }]));
   const setQty = (id: number, qty: number) => setCart((c) => (qty < 1 ? c.filter((x) => x.productId !== id) : c.map((x) => (x.productId === id ? { ...x, qty: Math.min(qty, 999) } : x))));
   const prod = (id: number) => (products ?? []).find((p) => p.id === id);
-  const problem = !m ? 'Find the member' : m.blocked ? `${m.code} cannot be ordered for` : !type ? 'Choose what to order (step 2)' : !ready ? (isPkg ? 'Choose a package in step 2' : 'Add products in step 2')
+  const problem = !m ? 'Find the member' : m.blocked ? `${m.code} cannot be ordered for` : !type ? 'Choose what to order (step 2)' : !ready ? (isPkg ? (pkg ? 'Add at least one product for the package' : 'Choose a package in step 2') : 'Add products in step 2')
     : quoteError ? errMsg(quoteError) : !q ? 'Working out the total…' : q.warnings?.[0] ?? (!q.enough ? `Not enough in your Billing wallet: ₹${Number(q.totals?.grandTotal ?? 0).toLocaleString('en-IN')} needed, ₹${Number(q.myBillingBalance).toLocaleString('en-IN')} available` : null);
 
   const place = async () => {
@@ -135,16 +140,34 @@ function NewOrder({ onDone }: { onDone: () => void }) {
           <Card title="2. What to order">
             <div className="mb-4 grid gap-2 sm:grid-cols-3">
               {m.types.filter((t: any) => t.type !== 'RETAIL').map((t: { type: OType; allowed: boolean; reason: string | null }) => (
-                <button key={t.type} disabled={!t.allowed} onClick={() => { setType(t.type); setPkg(''); setCart([]); }}
+                <button key={t.type} disabled={!t.allowed} onClick={() => { setType(t.type); setPkg(''); setCart([]); setCustomize(false); }}
                   className={`rounded-xl border p-3 text-left text-sm ${type === t.type ? 'border-brand-600 bg-brand-50' : 'border-slate-200'} ${t.allowed ? 'hover:border-brand-400' : 'cursor-not-allowed opacity-50'}`}>
                   <b>{TYPE_LABEL[t.type]}</b>{t.reason && <span className="block text-xs text-slate-500">{t.reason}</span>}
                 </button>
               ))}
             </div>
             {isPkg && pkgOptions.length === 0 && <div className="mb-3"><Callout tone="warn" title={`No ${type === 'UPGRADE' ? 'upgrade' : 'joining'} package is available right now`}>The company has not switched one on. Please contact the office.</Callout></div>}
-            {isPkg && <Field label="Package *"><Select value={pkg} placeholder="Choose a package" onChange={(e) => setPkg(e.target.value)} options={pkgOptions.map((p) => ({ value: p.code, label: `${p.name} · ${inr(p.price)} · ${bv(p.bv)} BV` }))} /></Field>}
-            {type === 'REPURCHASE' && (
-              <div>
+            {isPkg && <Field label="Package *"><Select value={pkg} placeholder="Choose a package" onChange={(e) => { setPkg(e.target.value); setCart([]); setCustomize(false); }} options={pkgOptions.map((p) => ({ value: p.code, label: `${p.name} · ${inr(p.price)} · ${bv(p.bv)} BV` }))} /></Field>}
+            {isPkg && chosenPkg && !customize && (
+              <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <b>Products in {chosenPkg.name}</b>
+                  <Button size="sm" variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={startCustom}>Change products</Button>
+                </div>
+                {(chosenPkg.items ?? []).length === 0 ? <p className="text-slate-500">No products set for this package — click “Change products” to choose them.</p>
+                  : chosenPkg.items.map((i: any) => <p key={i.productId} className="text-slate-600">{i.product?.name ?? prod(i.productId)?.name} × {i.qty}</p>)}
+              </div>
+            )}
+            {isPkg && chosenPkg && customize && (
+              <div className="mt-3">
+                <Callout tone="info" title={`Your own products for ${chosenPkg.name}`}>
+                  Change quantities, remove products or add others. They must be worth at least <b>{inr(chosenPkg.price, 2)}</b> at DP; you pay the products’ DP total. The ID still gets <b>{bv(chosenPkg.bv)} BV</b>.{' '}
+                  <button className="link font-semibold" onClick={resetCustom}>Back to the standard products</button>
+                </Callout>
+              </div>
+            )}
+            {(type === 'REPURCHASE' || (isPkg && customize)) && (
+              <div className="mt-3">
                 <div className="mb-3 flex flex-col gap-2 sm:flex-row">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -179,6 +202,7 @@ function NewOrder({ onDone }: { onDone: () => void }) {
                 {cart.length > 0 && (
                   <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
                     <p className="mb-1 font-semibold">Chosen for {m.name}:</p>
+                    {isPkg && <p className="mb-1 text-xs text-slate-500">Chosen ₹{cart.reduce((a, c) => a + Number(prod(c.productId)?.dp ?? 0) * c.qty, 0).toLocaleString('en-IN')} of at least ₹{Number(chosenPkg?.price ?? 0).toLocaleString('en-IN')}</p>}
                     {cart.map((c) => { const p = prod(c.productId); return (
                       <div key={c.productId} className="flex items-center justify-between gap-2 py-0.5">
                         <span>{p?.name} × {c.qty}</span>

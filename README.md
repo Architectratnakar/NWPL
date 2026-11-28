@@ -140,6 +140,10 @@ Notes:
 - Billing wallet money never goes back to the Income wallet and is never withdrawn. No database change.
 
 ### Shop for another member (member menu → **Shop for Others**)
+- **Own products for a package** (Activate ID / Upgrade): after choosing the package, click **Change products**.
+  - The member can change quantities, remove products or add others.
+  - The chosen products must be worth at least the package price at DP. The member pays the products' DP total, and the BV stays the package BV.
+  - Plan settings can switch this off.
 - **Join a new person** tab: a member enters the new person's name, mobile, password, sponsor (themselves by default) and side, picks a joining package, and pays from **their own Billing wallet**.
   - The new ID is registered and activated in one go.
   - Everything is checked before the ID is created: package, price, balance, mobile, agreement.
