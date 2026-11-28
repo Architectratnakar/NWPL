@@ -147,6 +147,7 @@ Notes:
 - The order is paid in one step and a double click makes one order. If the order is returned, the money goes back to the **buyer's** Billing wallet.
 - The member sees "Paid by …" on My orders. The buyer has the tab "Orders I paid for others", and Admin → Orders shows who paid.
 - Plan settings → "Members can shop for other members": **For any member** (default), **Only for their own team**, or **Off**.
+- Products are picked from a full product list (search + categories, Add / − / +). Company stock is only checked when Plan settings → "Refuse … when company stock is not enough" is on (off by default, like the member's own Shop).
 - No database change.
 
 ### Billing (office counter · live online "Pay now" · GST invoices)

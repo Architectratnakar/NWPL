@@ -148,6 +148,7 @@ function NewBill() {
                 </button>
               ))}
             </div>
+            {isPkg && pkgOptions.length === 0 && <div className="mb-3"><Callout tone="warn" title={`No active ${type === 'UPGRADE' ? 'upgrade' : 'joining'} package`}>Go to <b>Admin → Products → Packages</b>, click <b>Edit</b> on the {type === 'UPGRADE' ? 'upgrade' : 'joining'} package (e.g. “Joining Package – 40 BV”), tick <b>Active</b>, check it has products or a price, and save. Then come back here.</Callout></div>}
             {isPkg && (
               <Field label="Package *">
                 <Select value={pkg} placeholder="Choose a package" onChange={(e) => setPkg(e.target.value)} options={pkgOptions.map((p) => ({ value: p.code, label: `${p.name} · ${inr(p.price)} · ${bv(p.bv)} BV` }))} />
@@ -161,9 +162,9 @@ function NewBill() {
                   {found.length > 0 && (
                     <div className="absolute z-10 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
                       {found.map((p) => (
-                        <button key={p.id} disabled={p.stock < 1} onClick={() => add(p.id)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50">
+                        <button key={p.id} onClick={() => add(p.id)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50">
                           <span><b>{p.name}</b><span className="block text-xs text-slate-500">{p.sku} · MRP {inr(p.mrp)} · DP {inr(p.dp)} · {bv(p.bv)} BV</span></span>
-                          <span className={`text-xs ${p.stock < 1 ? 'text-red-600' : 'text-slate-500'}`}>{p.stock < 1 ? 'Out of stock' : `${p.stock} in stock`}</span>
+                          <span className={`text-xs ${p.stock < 1 ? 'text-amber-600' : 'text-slate-500'}`}>{p.stock} in stock</span>
                         </button>
                       ))}
                     </div>

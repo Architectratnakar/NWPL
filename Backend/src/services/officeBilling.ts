@@ -144,7 +144,7 @@ export async function quoteBill(input: BillInput) {
   }
   const need = new Map<number, number>();
   for (const l of lines) need.set(l.productId, (need.get(l.productId) ?? 0) + l.qty);
-  for (const l of lines) if ((need.get(l.productId) ?? 0) > l.stock) warnings.push(`Not enough stock of ${l.name} (${l.stock} left, need ${need.get(l.productId)})`);
+  if (s.orders?.checkCompanyStock) for (const l of lines) if ((need.get(l.productId) ?? 0) > l.stock) warnings.push(`Not enough stock of ${l.name} (${l.stock} left, need ${need.get(l.productId)})`);
   const tl = taxLines(lines, grand);
   const t = taxTotals(tl);
   return {
@@ -206,7 +206,7 @@ export async function createOfficeBill(input: CreateBillInput, staff: { id: stri
   try {
     const paid = await markOrderPaid(order.id, gatewayOf(pay.mode as OfficeMode), billRef(input.billKey), staff.id, {
       raw,
-      strictStock: true,
+      strictStock: !!(await getSettings()).values.orders?.checkCompanyStock,
       inTx: pay.mode === 'BILLING_WALLET' ? (tx, o) => debitBilling(tx, o.memberId, o.grandTotal, 'ORDER_PAY', o.id, `Office bill ${o.orderNo} paid from the Billing wallet`) : undefined,
     });
     if (!paid?.payments.some((p) => p.gatewayRef === billRef(input.billKey) && p.status === 'SUCCESS')) {

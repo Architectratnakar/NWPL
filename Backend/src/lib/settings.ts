@@ -23,8 +23,10 @@ export interface PlanSettings {
    * Orders: unpaid orders older than autoCancelUnpaidDays are cancelled by the daily job (0 = never).
    * buyForOthers: a member may place an order for another member's ID, paid from their own Billing wallet —
    * ANY member, only their DOWNLINE (placement team or own directs), or OFF.
+   * checkCompanyStock: refuse office-counter / shop-for-others orders when company stock is not enough
+   * (off by default — the member's own Shop never checked stock, so stock may not be kept up to date).
    */
-  orders: { autoCancelUnpaidDays: number; buyForOthers: 'ANY' | 'DOWNLINE' | 'OFF' };
+  orders: { autoCancelUnpaidDays: number; buyForOthers: 'ANY' | 'DOWNLINE' | 'OFF'; checkCompanyStock: boolean };
   placement: { mode: string };
   coolingOffDays: number;
   payoutAlertPercent: number;
@@ -154,7 +156,7 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   incomeToBilling: { enabled: true, applyDeductions: true, requireKyc: true, minAmount: 100 },
   fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
   company: DEFAULT_COMPANY,
-  orders: { autoCancelUnpaidDays: 7, buyForOthers: 'ANY' },
+  orders: { autoCancelUnpaidDays: 7, buyForOthers: 'ANY', checkCompanyStock: false },
   placement: { mode: 'SPONSOR_CHOOSES_SIDE_EXTREME' },
   coolingOffDays: 30,
   payoutAlertPercent: 50,

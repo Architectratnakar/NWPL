@@ -72,7 +72,7 @@ export async function quoteForPayer(payerId: string, input: ShopForInput) {
   const q = await quoteBill({ distributorCode: m.code, type: input.type, items: input.items, packageCode: input.packageCode, deliveryState: input.deliverTo === 'ME' ? myState : undefined });
   const total = q.totals?.grandTotal ?? D(0);
   return {
-    member: { code: m.code, name: m.name }, lines: q.lines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, gstRate: l.gstRate, gross: l.gross })),
+    member: { code: m.code, name: m.name }, lines: q.lines.map((l) => ({ productId: l.productId, name: l.name, qty: l.qty, gstRate: l.gstRate, gross: l.gross, bv: l.bv })),
     totals: q.totals, placeOfSupply: q.placeOfSupply, interState: q.interState, warnings: q.warnings,
     myBillingBalance: payer.wallet?.billingBalance ?? D(0), enough: D(payer.wallet?.billingBalance ?? 0).gte(total),
   };
@@ -116,7 +116,7 @@ export async function placeOrderFor(payerId: string, input: ShopForInput & { ord
   try {
     const paid = await markOrderPaid(order.id, BILLING_GATEWAY, ref(input.orderKey), payer.userId, {
       raw,
-      strictStock: true,
+      strictStock: !!(await getSettings()).values.orders?.checkCompanyStock,
       inTx: (tx, o) => debitBilling(tx, payer.id, o.grandTotal, 'ORDER_PAY', o.id, `Order ${o.orderNo} for ${m.code} (${m.name}) paid from your Billing wallet`),
     });
     if (!paid?.payments.some((p) => p.gatewayRef === ref(input.orderKey) && p.status === 'SUCCESS')) {

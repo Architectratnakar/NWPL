@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
@@ -13,7 +13,9 @@ import PayModal, { type OrderLite } from './PayModal';
 interface Pkg { id: number; code: string; name: string; price: string; fixedPrice: boolean; bv: string; tier: string; isUpgrade: boolean; items: { qty: number; product: { name: string; sku: string } }[] }
 
 export default function Activate() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
+  // always use the ID's current package (it may have changed since login, e.g. activated at the office)
+  useEffect(() => { refreshUser().catch(() => undefined); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const nav = useNavigate();
   const { data: pkgs, isLoading } = useQuery({ queryKey: ['packages'], queryFn: () => get<Pkg[]>('/catalog/packages') });
   const [order, setOrder] = useState<OrderLite | null>(null);
@@ -26,7 +28,10 @@ export default function Activate() {
   return (
     <div>
       <PageHeader icon={<Zap className="h-5 w-5" />} title="Activate / Upgrade your ID" subtitle="Joining is by purchasing real products. ₹50 = 1 BV." actions={<Badge status={tier} className="text-sm" />} />
-      {tier === 'FULL' && <div className="mb-6"><Callout tone="success" title="Your ID is fully active (100 BV)">You earn the full ₹400 pair rate. Use the Shop for repurchases.</Callout></div>}
+      {tier === 'FULL' && <div className="mb-6"><Callout tone="success" title="Your ID is already fully active (100 BV)">Nothing more to activate — that is why these buttons are grey. Use the Shop for repurchases.</Callout></div>}
+      {tier === 'BASIC' && <div className="mb-6"><Callout tone="info" title="Your ID is already active with 40 BV">The joining packages are grey because the ID is activated. Use the <b>Upgrade 40 BV → 100 BV</b> card to move to 100 BV.</Callout></div>}
+      {tier === 'NONE' && !pkgs.some((p) => !p.isUpgrade) && <div className="mb-6"><Callout tone="warn" title="No joining package is available right now">The company has not switched on a joining package yet, so the ID can't be activated online. Please contact the office.</Callout></div>}
+      {tier === 'NONE' && pkgs.some((p) => !p.isUpgrade) && <div className="mb-6"><Callout tone="info" title="Your ID is not activated yet">Click <b>Activate with this package</b> on a joining package, then <b>Pay from Billing wallet</b>. The Upgrade card stays grey until the ID has 40 BV.</Callout></div>}
       <div className="grid gap-6 lg:grid-cols-3">
         {pkgs.map((p) => {
           const allowed = p.isUpgrade ? tier === 'BASIC' : tier === 'NONE';

@@ -64,11 +64,13 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const body = m && type ? { distributorCode: m.code, type, packageCode: isPkg ? pkg || undefined : undefined, items: isPkg ? undefined : cart, deliverTo } : null;
   const ready = !!body && (isPkg ? !!pkg : cart.length > 0);
   const { data: q, isFetching, error: quoteError } = useQuery({ queryKey: ['shop-for-quote', body], queryFn: () => post('/shop-for/quote', body), enabled: ready, retry: false });
-  const found = useMemo(() => {
-    const s = search.trim().toLowerCase();
-    return s ? (products ?? []).filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(s)).slice(0, 8) : [];
-  }, [search, products]);
-  const add = (id: number) => { setCart((c) => (c.some((x) => x.productId === id) ? c.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x)) : [...c, { productId: id, qty: 1 }])); setSearch(''); };
+  const [cat, setCat] = useState('All');
+  const cats = useMemo(() => ['All', ...new Set((products ?? []).map((p) => p.category ?? 'Other'))], [products]);
+  const shown = useMemo(() => {
+    const t = search.trim().toLowerCase();
+    return (products ?? []).filter((p) => (cat === 'All' || (p.category ?? 'Other') === cat) && (!t || `${p.name} ${p.sku}`.toLowerCase().includes(t)));
+  }, [search, products, cat]);
+  const add = (id: number) => setCart((c) => (c.some((x) => x.productId === id) ? c.map((x) => (x.productId === id ? { ...x, qty: x.qty + 1 } : x)) : [...c, { productId: id, qty: 1 }]));
   const setQty = (id: number, qty: number) => setCart((c) => (qty < 1 ? c.filter((x) => x.productId !== id) : c.map((x) => (x.productId === id ? { ...x, qty: Math.min(qty, 999) } : x))));
   const prod = (id: number) => (products ?? []).find((p) => p.id === id);
   const problem = !m ? 'Find the member' : m.blocked ? `${m.code} cannot be ordered for` : !type ? 'Choose what to order (step 2)' : !ready ? (isPkg ? 'Choose a package in step 2' : 'Add products in step 2')
@@ -138,34 +140,48 @@ function NewOrder({ onDone }: { onDone: () => void }) {
                 </button>
               ))}
             </div>
+            {isPkg && pkgOptions.length === 0 && <div className="mb-3"><Callout tone="warn" title={`No ${type === 'UPGRADE' ? 'upgrade' : 'joining'} package is available right now`}>The company has not switched one on. Please contact the office.</Callout></div>}
             {isPkg && <Field label="Package *"><Select value={pkg} placeholder="Choose a package" onChange={(e) => setPkg(e.target.value)} options={pkgOptions.map((p) => ({ value: p.code, label: `${p.name} · ${inr(p.price)} · ${bv(p.bv)} BV` }))} /></Field>}
             {type === 'REPURCHASE' && (
               <div>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <Input className="pl-9" placeholder="Search product by name" value={search} onChange={(e) => setSearch(e.target.value)} />
-                  {found.length > 0 && (
-                    <div className="absolute z-10 mt-1 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
-                      {found.map((p) => (
-                        <button key={p.id} disabled={p.stock < 1} onClick={() => add(p.id)} className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50">
-                          <span><b>{p.name}</b><span className="block text-xs text-slate-500">DP {inr(p.dp)} · {bv(p.bv)} BV</span></span>
-                          <span className="text-xs text-slate-500">{p.stock < 1 ? 'Out of stock' : ''}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Input className="pl-9" placeholder="Search products" value={search} onChange={(e) => setSearch(e.target.value)} />
+                  </div>
                 </div>
-                {cart.length > 0 && (
-                  <div className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                    {cart.map((c) => { const p = prod(c.productId); return (
-                      <div key={c.productId} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                        <span><b>{p?.name}</b><span className="block text-xs text-slate-500">{inr(p?.dp)} · {bv(p?.bv)} BV</span></span>
-                        <div className="flex items-center gap-1">
-                          <Button size="sm" variant="ghost" aria-label="Less" icon={<Minus className="h-3 w-3" />} onClick={() => setQty(c.productId, c.qty - 1)} />
-                          <Input className="w-16 text-center" type="number" min={1} value={c.qty} onChange={(e) => setQty(c.productId, Number(e.target.value) || 1)} />
-                          <Button size="sm" variant="ghost" aria-label="More" icon={<Plus className="h-3 w-3" />} onClick={() => setQty(c.productId, c.qty + 1)} />
-                          <Button size="sm" variant="ghost" aria-label="Remove" icon={<Trash2 className="h-4 w-4 text-red-600" />} onClick={() => setQty(c.productId, 0)} />
+                <div className="scrollbar-thin mb-3 flex gap-2 overflow-x-auto pb-1">
+                  {cats.map((c) => <button key={c} onClick={() => setCat(c)} className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${cat === c ? 'bg-brand-700 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'}`}>{c}</button>)}
+                </div>
+                {!products ? <p className="text-sm text-slate-500">Loading products…</p> : shown.length === 0 ? <p className="text-sm text-slate-500">No products match.</p> : (
+                  <div className="grid max-h-[480px] gap-3 overflow-auto pr-1 sm:grid-cols-2">
+                    {shown.map((p) => { const qty = cart.find((c) => c.productId === p.id)?.qty ?? 0; return (
+                      <div key={p.id} className={`flex flex-col rounded-xl border p-3 text-sm ${qty ? 'border-brand-500 bg-brand-50/50' : 'border-slate-200'}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div><b className="text-slate-900">{p.name}</b><p className="text-xs text-slate-400">{p.sku}{p.category ? ` · ${p.category}` : ''}</p></div>
+                          <span className="shrink-0 rounded-full bg-brand-700 px-2 py-0.5 text-[10px] font-bold text-white">{bv(p.bv)} BV</span>
                         </div>
+                        <div className="mt-1 flex items-baseline gap-2"><b className="text-base">{inr(p.dp)}</b><span className="text-xs text-slate-400 line-through">{inr(p.mrp)}</span></div>
+                        <div className="mt-2">
+                          {qty ? (
+                            <div className="flex items-center justify-between rounded-lg bg-white p-1 ring-1 ring-brand-200">
+                              <button className="rounded-md p-1.5 text-brand-800 hover:bg-brand-50" aria-label="One less" onClick={() => setQty(p.id, qty - 1)}><Minus className="h-4 w-4" /></button>
+                              <Input className="h-8 w-16 text-center" type="number" min={1} value={qty} onChange={(e) => setQty(p.id, Number(e.target.value) || 1)} />
+                              <button className="rounded-md p-1.5 text-brand-800 hover:bg-brand-50" aria-label="One more" onClick={() => setQty(p.id, qty + 1)}><Plus className="h-4 w-4" /></button>
+                            </div>
+                          ) : <Button size="sm" variant="secondary" className="w-full" icon={<Plus className="h-4 w-4" />} onClick={() => add(p.id)}>Add</Button>}
+                        </div>
+                      </div>
+                    ); })}
+                  </div>
+                )}
+                {cart.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-slate-200 p-3 text-sm">
+                    <p className="mb-1 font-semibold">Chosen for {m.name}:</p>
+                    {cart.map((c) => { const p = prod(c.productId); return (
+                      <div key={c.productId} className="flex items-center justify-between gap-2 py-0.5">
+                        <span>{p?.name} × {c.qty}</span>
+                        <span className="flex items-center gap-2">{inr(Number(p?.dp ?? 0) * c.qty)}<button aria-label="Remove" onClick={() => setQty(c.productId, 0)}><Trash2 className="h-4 w-4 text-red-600" /></button></span>
                       </div>
                     ); })}
                   </div>
