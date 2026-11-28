@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowDownToLine, FileText, Landmark, PlusCircle, Wallet as WalletIcon, WalletCards, XCircle } from 'lucide-react';
 import { get, openAuthed, post } from '@/api/client';
+import { IncomeToBillingModal } from '@/components/IncomeToBilling';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, Modal, PageHeader, Pagination, StatCard, Tabs } from '@/components/ui';
 import { dateTime, inr, num, titleCase } from '@/lib/format';
 import { useAction } from '@/lib/hooks';
@@ -13,6 +14,7 @@ import { useAction } from '@/lib/hooks';
  *  - Billing wallet — admin credits + added funds. Only for your own orders; can never be withdrawn.
  */
 export default function Wallet() {
+  const [moveOpen, setMoveOpen] = useState(false);
   const [tab, setTab] = useState<'ledger' | 'withdrawals'>('ledger');
   const [kind, setKind] = useState<'' | 'INCOME' | 'BILLING'>('');
   const [page, setPage] = useState(1);
@@ -53,6 +55,7 @@ export default function Wallet() {
       <PageHeader icon={<WalletIcon className="h-5 w-5" />} title="Wallet & payouts" subtitle="Income can be withdrawn to your verified bank account. Billing wallet money is for your orders only."
         actions={<>
           <Link to="/app/add-fund"><Button variant="outline" icon={<PlusCircle className="h-4 w-4" />}>Add fund</Button></Link>
+          <Button variant="outline" disabled={!w || income <= 0} onClick={() => setMoveOpen(true)}>Use for shopping →</Button>
           <Button icon={<ArrowDownToLine className="h-4 w-4" />} disabled={!w || !!why} onClick={() => setOpen(true)}>Withdraw</Button>
         </>} />
       {why && <div className="mb-5"><Callout tone="warn" title="Withdrawal not available right now">{why}</Callout></div>}
@@ -105,6 +108,7 @@ export default function Wallet() {
         )}
       </Card>
 
+      <IncomeToBillingModal open={moveOpen} onClose={() => setMoveOpen(false)} />
       <Modal open={open && !confirm} onClose={() => setOpen(false)} title="Withdraw to bank" size="sm"
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button disabled={!amount || !!amtErr} onClick={() => setConfirm(true)}>Review</Button></>}>
         <Field label="Amount (₹)" error={amtErr ?? undefined} hint={`Income wallet ${inr(income, 2)} · minimum ${inr(w?.rules.minAmount)} · maximum ${inr(w?.rules.maxAmount)}`}>

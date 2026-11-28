@@ -7,6 +7,12 @@ export interface PlanSettings {
   specialBonus: { amount: number; fromRankId: number };
   deductions: { tdsPercent: number | null; adminChargePercent: number };
   withdrawal: { minAmount: number; maxAmount: number; allowedDays: string[]; enforceDays: boolean };
+  /**
+   * Member moves money from the INCOME wallet to the BILLING wallet to shop / activate.
+   * Old admin credits still lying in the Income wallet move free; earnings are paid out like a withdrawal
+   * (TDS + admin charge when applyDeductions) and the net lands in the Billing wallet.
+   */
+  incomeToBilling: { enabled: boolean; applyDeductions: boolean; requireKyc: boolean; minAmount: number };
   /** Daily royalty: poolPercent % of each IST day's turnover shared equally among distributors with minDirects directs */
   royalty: RoyaltySettings;
   /** "Add fund": the company account members pay into (shown on the member's Add Fund page) */
@@ -145,6 +151,7 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   deductions: { tdsPercent: 2, adminChargePercent: 3 },
   royalty: DEFAULT_ROYALTY,
   withdrawal: { minAmount: 500, maxAmount: 50000, allowedDays: ['MON', 'THU'], enforceDays: false },
+  incomeToBilling: { enabled: true, applyDeductions: true, requireKyc: true, minAmount: 100 },
   fund: { companyAccount: { accountName: 'Navarth Wellness Pvt. Ltd.', bankName: '', accountNumber: '', ifsc: '', upiId: '', note: 'Write your distributor ID in the payment remarks.' } },
   company: DEFAULT_COMPANY,
   orders: { autoCancelUnpaidDays: 7, buyForOthers: 'ANY' },
@@ -176,6 +183,7 @@ export async function getSettings(): Promise<{ version: number; values: PlanSett
       caps: { ...DEFAULT_SETTINGS.caps, ...v.caps },
       deductions: { ...DEFAULT_SETTINGS.deductions, ...v.deductions },
       withdrawal: { ...DEFAULT_SETTINGS.withdrawal, ...v.withdrawal },
+      incomeToBilling: { ...DEFAULT_SETTINGS.incomeToBilling, ...v.incomeToBilling },
       royalty: { ...DEFAULT_ROYALTY, ...v.royalty },
       fund: { ...DEFAULT_SETTINGS.fund, ...v.fund, companyAccount: { ...DEFAULT_SETTINGS.fund.companyAccount, ...v.fund?.companyAccount } },
       specialBonus: { ...DEFAULT_SETTINGS.specialBonus, ...v.specialBonus },

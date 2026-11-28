@@ -5,6 +5,7 @@ import { get, post, errMsg, openAuthed } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { Button, Modal, useToast } from '@/components/ui';
 import { bv, inr } from '@/lib/format';
+import { IncomeToBillingModal } from '@/components/IncomeToBilling';
 import { useState } from 'react';
 
 export interface OrderLite { id: string; orderNo: string; type: string; grandTotal: string; gstTotal: string; subTotal: string; bvTotal: string }
@@ -36,6 +37,7 @@ export default function PayModal({ order, onClose, onPaid }: { order: OrderLite 
   const [stage, setStage] = useState<Stage>('choose');
   const [failMsg, setFailMsg] = useState('');
   const [paidInvoice, setPaidInvoice] = useState<string | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
   const { data: w } = useQuery({ queryKey: ['wallet', 'pay'], queryFn: () => get('/finance/wallet', { pageSize: 1 }), enabled: !!order });
   const { data: cfg } = useQuery({ queryKey: ['payment-config'], queryFn: () => get<{ online: 'RAZORPAY' | 'DEMO' | null; keyId: string | null; brand: string }>('/payments/config'), staleTime: 300_000 });
   const toast = useToast();
@@ -43,6 +45,7 @@ export default function PayModal({ order, onClose, onPaid }: { order: OrderLite 
   const { refreshUser } = useAuth();
   if (!order) return null;
   const billing = Number(w?.wallet?.billingBalance ?? 0);
+  const income = Number(w?.wallet?.balance ?? 0);
   const enough = billing >= Number(order.grandTotal);
 
   const close = () => { setStage('choose'); setFailMsg(''); setPaidInvoice(null); onClose(); };
@@ -170,7 +173,8 @@ export default function PayModal({ order, onClose, onPaid }: { order: OrderLite 
             <span className="text-sm"><b>Billing wallet</b><span className="block text-xs text-slate-500">Available {inr(billing, 2)}</span></span>
             <Button size="sm" variant={cfg?.online ? 'secondary' : 'primary'} loading={busy === 'billing'} disabled={!enough || !!busy} onClick={payBilling} icon={<WalletCards className="h-4 w-4" />}>Pay from Billing wallet</Button>
           </div>
-          {w && !enough && <p className="mt-2 text-xs text-slate-600">Not enough in your Billing wallet. <Link className="link" to="/app/add-fund" onClick={close}>Add fund →</Link></p>}
+          {w && !enough && <p className="mt-2 text-xs text-slate-600">Not enough in your Billing wallet.{income > 0 && <> <button className="link font-semibold" onClick={() => setMoveOpen(true)}>Use {inr(income, 2)} from your Income wallet →</button> ·</>} <Link className="link" to="/app/add-fund" onClick={close}>Add fund →</Link></p>}
+          <IncomeToBillingModal open={moveOpen} onClose={() => setMoveOpen(false)} suggest={Number(order.grandTotal) - billing} />
         </div>
         {cfg?.online === 'RAZORPAY' && <p className="flex items-start gap-2 text-xs text-slate-500"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />Secure payment by Razorpay: UPI, cards, net banking and wallets. Your card / UPI details are never stored by us.</p>}
         {cfg?.online === 'DEMO' && <p className="flex items-start gap-2 text-xs text-slate-500"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />Demo mode: no money is charged. The live site uses Razorpay.</p>}

@@ -7,6 +7,7 @@ import { getSettings } from '../lib/settings';
 import { cancelWithdrawal, renderPayoutSlip, requestWithdrawal } from '../services/withdrawal';
 import { audit } from '../lib/audit';
 import { renderAdjustmentNote } from '../services/walletAdjust';
+import { moveIncomeToBilling, previewIncomeToBilling } from '../services/incomeToBilling';
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const IncomeTypes = z.enum(['PAIR_MATCHING', 'RANK_BONUS', 'SPECIAL_BONUS', 'RETAIL_PROFIT', 'LEADERSHIP', 'ROYALTY', 'LEVEL_REWARD', 'AUTOPOOL', 'ADJUSTMENT']);
@@ -14,7 +15,7 @@ const IncomeTypes = z.enum(['PAIR_MATCHING', 'RANK_BONUS', 'SPECIAL_BONUS', 'RET
 /** Plain-English label for a ledger entry */
 const LEDGER_LABEL: Record<string, string> = {
   WITHDRAWAL: 'Withdrawal to bank', WITHDRAWAL_REVERSAL: 'Withdrawal rejected — refund', WITHDRAWAL_REFUND: 'Withdrawal cancelled — refund',
-  FUND_ADD: 'Fund added', ORDER_PAY: 'Order paid from Billing wallet', ORDER_REFUND: 'Refund for returned order', BILLING_MOVE: 'Moved to Billing wallet',
+  FUND_ADD: 'Fund added', ORDER_PAY: 'Order paid from Billing wallet', ORDER_REFUND: 'Refund for returned order', BILLING_MOVE: 'Moved to Billing wallet', INCOME_TO_BILLING: 'Income wallet → Billing wallet (for shopping)',
 };
 
 const m = createModule('/finance', 'Income & wallet');
@@ -33,6 +34,18 @@ m.get('/income', {
     // admin wallet adjustments go to the BILLING wallet: not income, so not in this summary
     return { items, total, page: query.page, pageSize: query.pageSize, summary };
   },
+});
+
+m.get('/income-to-billing', {
+  summary: 'Preview: move money from my Income wallet to my Billing wallet (admin credits free; earnings with TDS + admin charge)',
+  query: z.object({ amount: z.coerce.number().positive().max(10_000_000).optional() }),
+  handler: ({ user, query }) => previewIncomeToBilling(memberOnly(user), query.amount),
+});
+
+m.post('/income-to-billing', {
+  summary: 'Move money from my Income wallet to my Billing wallet, so I can shop / activate / pay orders',
+  body: z.object({ amount: z.number().positive().max(10_000_000) }),
+  handler: ({ user, body, req }) => moveIncomeToBilling(memberOnly(user), body.amount, req),
 });
 
 m.get('/wallet', {

@@ -5,6 +5,7 @@ import { CheckCircle2, FileText, Gift, Minus, Plus, Search, Trash2 } from 'lucid
 import { errMsg, get, openAuthed, post } from '@/api/client';
 import { Badge, Button, Callout, Card, DataTable, Field, Input, KeyValue, Modal, PageHeader, Pagination, Select, Tabs, useToast } from '@/components/ui';
 import { bv, dateTime, inr } from '@/lib/format';
+import { IncomeToBillingModal } from '@/components/IncomeToBilling';
 
 type OType = 'JOINING' | 'UPGRADE' | 'REPURCHASE';
 const TYPE_LABEL: Record<OType, string> = { JOINING: 'Activate ID (joining)', UPGRADE: 'Upgrade to 100 BV', REPURCHASE: 'Repurchase' };
@@ -38,6 +39,9 @@ function NewOrder({ onDone }: { onDone: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<any>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const { data: w } = useQuery({ queryKey: ['wallet', 'pay'], queryFn: () => get('/finance/wallet', { pageSize: 1 }) });
+  const myIncome = Number(w?.wallet?.balance ?? 0);
   const { data: products } = useQuery({ queryKey: ['products'], queryFn: () => get<any[]>('/catalog/products') });
   const { data: packages } = useQuery({ queryKey: ['packages'], queryFn: () => get<any[]>('/catalog/packages') });
 
@@ -191,8 +195,8 @@ function NewOrder({ onDone }: { onDone: () => void }) {
             )}
             <div className={`mt-3 rounded-lg p-3 text-sm ${q && !q.enough ? 'bg-red-50 text-red-800' : 'bg-brand-50 text-brand-800'}`}>
               Your Billing wallet: <b>{inr(q?.myBillingBalance ?? m.myBillingBalance, 2)}</b>
-              {q && !q.enough && <> — not enough for this order. <Link className="link font-semibold" to="/app/add-fund">Add fund →</Link></>}
-              <span className="block text-xs opacity-80">Only the Billing wallet can pay orders (Income wallet money cannot).</span>
+              {q && !q.enough && <> — not enough for this order.{myIncome > 0 && <> <button className="link font-semibold" onClick={() => setMoveOpen(true)}>Use {inr(myIncome, 2)} from my Income wallet →</button> ·</>} <Link className="link font-semibold" to="/app/add-fund">Add fund →</Link></>}
+              <span className="block text-xs opacity-80">Orders are paid from the Billing wallet. Income wallet money can be moved to it first.</span>
             </div>
             {problem && <p className={`mt-3 text-sm font-semibold ${quoteError || q?.warnings?.length || (q && !q.enough) ? 'text-red-600' : 'text-slate-500'}`}>{problem}</p>}
             <Button className="mt-4 w-full" size="lg" disabled={!!problem || isFetching} onClick={() => setConfirm(true)}>
@@ -202,6 +206,7 @@ function NewOrder({ onDone }: { onDone: () => void }) {
         )}
       </div>
 
+      <IncomeToBillingModal open={moveOpen} onClose={() => setMoveOpen(false)} suggest={q?.totals ? Number(q.totals.grandTotal) - Number(q.myBillingBalance) : undefined} />
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Pay for this order?" size="sm"
         footer={<><Button variant="ghost" onClick={() => setConfirm(false)}>Back</Button><Button loading={saving} onClick={place}>Pay {inr(q?.totals?.grandTotal, 2)}</Button></>}>
         <div className="space-y-2 text-sm">

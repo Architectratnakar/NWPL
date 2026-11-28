@@ -132,6 +132,13 @@ Notes:
 
 ## New in November 2026
 
+### Use Income wallet money for shopping (Wallet → **Use for shopping**, also in the Pay window and Shop for Others)
+- A member moves money from the **Income wallet** to the **Billing wallet**, then activates, upgrades or shops as usual.
+- **Old admin credits** still in the Income wallet move **free**. This covers wallet adjustments and closing lines of type ADJUSTMENT, and needs no KYC.
+- **Earnings** are paid out like a withdrawal: **TDS + admin charge** from Plan settings come off, and KYC must be approved. They are recorded as a PAID withdrawal with UTR `TO-BILLING-WALLET`, so they show on the TDS report. The net lands in the Billing wallet.
+- Plan settings: switch on/off, deduct charges yes/no, KYC needed yes/no, minimum amount (default ₹100).
+- Billing wallet money never goes back to the Income wallet and is never withdrawn. No database change.
+
 ### Shop for another member (member menu → **Shop for Others**)
 - A distributor enters another distributor's ID and sees the name, masked mobile, status and package. No wallet or address details are shown.
 - They can **activate (joining)**, **upgrade** or **repurchase** for that ID and pay from their **own Billing wallet**. The Income wallet is never used.

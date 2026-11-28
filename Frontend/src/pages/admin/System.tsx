@@ -110,6 +110,10 @@ export function Settings() {
               {txtIn('company.accountNumber', 'Account number')}{txtIn('company.ifsc', 'IFSC')}
               <div className="sm:col-span-2">{txtIn('company.invoiceFooter', 'Invoice footer text')}</div>
               {numIn('orders.autoCancelUnpaidDays', 'Cancel unpaid orders after (days)', '0 = never. Checked once a day; the member sees the reason')}
+              <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.incomeToBilling?.enabled} onChange={(e) => set('incomeToBilling.enabled', e.target.checked)} disabled={!hasRole('ADMIN_SUPER')} /> Members can move Income wallet money to the Billing wallet (to shop / activate)</label>
+              <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.incomeToBilling?.applyDeductions} onChange={(e) => set('incomeToBilling.applyDeductions', e.target.checked)} disabled={!hasRole('ADMIN_SUPER')} /> Deduct TDS + admin charge on earnings moved (like a withdrawal). Old admin credits always move free.</label>
+              <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={!!v.incomeToBilling?.requireKyc} onChange={(e) => set('incomeToBilling.requireKyc', e.target.checked)} disabled={!hasRole('ADMIN_SUPER')} /> KYC must be approved to move earnings</label>
+              {numIn('incomeToBilling.minAmount', 'Minimum amount to move (₹)')}
               <Field label="Members can shop for other members" hint="Paid from the buyer's own Billing wallet; BV and the order go to the other member">
                 <Select value={v.orders?.buyForOthers ?? 'ANY'} onChange={(e) => set('orders.buyForOthers', e.target.value)} disabled={!hasRole('ADMIN_SUPER')}
                   options={[{ value: 'ANY', label: 'For any member' }, { value: 'DOWNLINE', label: 'Only for their own team (downline / directs)' }, { value: 'OFF', label: 'Off' }]} />

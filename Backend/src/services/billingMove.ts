@@ -28,13 +28,19 @@ export async function moveAdjustmentsToBilling(opts: { dryRun?: boolean; memberC
     where: { kind: 'INCOME', refType: { in: ['ADJUSTMENT', 'BILLING_MOVE'] }, ...(memberFilter ? { memberId: memberFilter.id } : {}) },
     _sum: { amount: true },
   });
-  const ids = [...new Set(sums.map((s) => s.memberId))];
+  // admin adjustments that came in as a closing line of type ADJUSTMENT (older "credit through closing") are admin credits too
+  const viaClosing = await prisma.walletTxn.groupBy({
+    by: ['memberId'],
+    where: { kind: 'INCOME', type: 'CREDIT', refType: 'CLOSING_LINE', incomeType: 'ADJUSTMENT', ...(memberFilter ? { memberId: memberFilter.id } : {}) },
+    _sum: { amount: true },
+  });
+  const ids = [...new Set([...sums.map((s) => s.memberId), ...viaClosing.map((s) => s.memberId)])];
   const members = await prisma.member.findMany({ where: { id: { in: ids } }, select: { id: true, distributorCode: true, fullName: true, wallet: true } });
 
   const rows: MoveRow[] = [];
   for (const m of members.sort((a, b) => a.distributorCode.localeCompare(b.distributorCode))) {
     const get = (type: 'CREDIT' | 'DEBIT', refType: string) => D(sums.find((s) => s.memberId === m.id && s.type === type && s.refType === refType)?._sum.amount ?? 0);
-    const credits = get('CREDIT', 'ADJUSTMENT');
+    const credits = get('CREDIT', 'ADJUSTMENT').add(D(viaClosing.find((v) => v.memberId === m.id)?._sum.amount ?? 0));
     const debits = get('DEBIT', 'ADJUSTMENT');
     const moved = get('DEBIT', 'BILLING_MOVE');
     const net = credits.sub(debits).sub(moved);
@@ -46,7 +52,8 @@ export async function moveAdjustmentsToBilling(opts: { dryRun?: boolean; memberC
     if (move.lte(0)) { rows.push({ ...row, status: 'income wallet is empty (already withdrawn)' }); continue; }
     if (opts.dryRun) { rows.push({ ...row, moved: move.toFixed(2), status: `WOULD MOVE${move.lt(net) ? ' (part — rest already withdrawn)' : ''}` }); continue; }
 
-    const refId = `${m.id}:${today}`;
+    // unique per move (the ledger key may be used once); moving twice is still impossible because net drops to 0
+    const refId = `${m.id}:${today}:${Date.now()}`;
     try {
       await prisma.$transaction(async (tx) => {
         const dec = await tx.wallet.updateMany({ where: { memberId: m.id, balance: { gte: move } }, data: { balance: { decrement: move }, billingBalance: { increment: move } } });
